@@ -1,3 +1,4 @@
+pub mod about;
 pub mod workspace;
 pub mod config;
 pub mod download;

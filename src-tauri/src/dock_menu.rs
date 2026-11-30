@@ -12,7 +12,10 @@ pub fn setup_dock(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
 
     // ── 屏幕顶部菜单栏 ──
+    // 按 macOS 惯例，应用名子菜单第一项就是「关于」
     let file_sub = Submenu::with_items(app, "Voxril", true, &[
+        &MenuItem::with_id(app, "about", "关于 Voxril", true, None::<&str>)?,
+        &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, "open_project", "打开项目...", true, None::<&str>)?,
         &MenuItem::with_id(app, "new_project", "新建项目", true, None::<&str>)?,
         &PredefinedMenuItem::separator(app)?,
@@ -37,6 +40,11 @@ pub fn setup_dock(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let nav_handle = handle.clone();
     app.on_menu_event(move |_app, event| {
         let id = event.id().0.as_str();
+        // 「关于」不是路由跳转，通知前端打开关于对话框（信息比原生面板更全）
+        if id == "about" {
+            let _ = nav_handle.emit("open-about", ());
+            return;
+        }
         let path = match id {
             "open_project" => Some("/projects"),
             "nav_infer" => Some("/infer"),

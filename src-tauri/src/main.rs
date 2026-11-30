@@ -283,6 +283,7 @@ async fn main() {
             commands::download::set_download_settings,
             commands::update::check_update,
             commands::update::open_url,
+            commands::about::get_app_info,
             commands::env::get_env_status,
             commands::env::get_data_dir_status,
             commands::env::set_data_dir,

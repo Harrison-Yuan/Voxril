@@ -7,3 +7,7 @@ export const GUIDE_URLS = {
 }
 
 export const RELEASES_URL = `${GITHUB_REPO}/releases`
+
+/** 许可协议与第三方开源声明（LICENSE / LICENSE-RVC / THIRD_PARTY_NOTICES 均已随包分发） */
+export const LICENSE_URL = `${GITHUB_REPO}/blob/main/LICENSE`
+export const NOTICES_URL = `${GITHUB_REPO}/blob/main/THIRD_PARTY_NOTICES.md`

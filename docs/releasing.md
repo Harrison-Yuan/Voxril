@@ -54,6 +54,19 @@ gh release download <tag> -p "latest-*.json" -D /tmp/chk && cat /tmp/chk/latest-
 
 清单里的 `version` 必须等于 tag、`platforms` 只含本平台、`url` 指向本 Release 的资产。
 
+用户端可自查：设置 → 关于 → 「版本信息」（或 macOS 菜单栏 Voxril → 关于 Voxril），
+对话框里的「更新渠道」就是 endpoint 里 `{{target}}` 取的值，直接对应
+`latest-<那个值>.json`。报障时点「复制诊断信息」能一次带走版本、渠道、
+系统、WebView、Python / PyTorch / FFmpeg 与目录路径。
+
+收不到更新提示，通常是这三类原因，按顺序排：
+
+1. 装的是 **v0.4.0 或更早** —— 那个版本的二进制里没有 updater 插件、没有 endpoint、
+   没有公钥，永远不会发起检查，只能手动装一次新版本
+2. 客户端**连不上 github.com** —— 自动检查失败是静默的，不会报错也不会亮红点
+3. 清单缺失 —— `releases/latest/download/` 只解析**最新的正式版**，
+   发成 prerelease 或 draft 等于对所有用户隐藏
+
 ## GitHub 只是单向镜像
 
 `origin` 是 Gitee（完整历史），`github` 是一条**独立且短得多**的镜像链，两边没有共同祖先，所以 `git push github main` 必被拒。做法是把本地提交的原树重新挂到镜像链上：

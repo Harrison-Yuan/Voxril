@@ -21,6 +21,7 @@ import { downloadApi } from '@/api/download'
 import type { DownloadSettings, DownloadSource, PipSource } from '@/api/download'
 import { updateApi } from '@/api/update'
 import { useUpdaterStore } from '@/store/updaterStore'
+import { useAboutStore } from '@/store/aboutStore'
 import { envApi } from '@/api/env'
 import type { DataDirStatus } from '@/api/env'
 import { GUIDE_URLS, RELEASES_URL } from '@/lib/links'
@@ -80,6 +81,7 @@ export default function SettingsPage() {
   // 关于 / 检查更新
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [currentVersion, setCurrentVersion] = useState('')
+  const showAbout = useAboutStore((s) => s.show)
 
   // 数据目录（Python 环境 + 基础模型）
   const [dataDir, setDataDir] = useState<DataDirStatus | null>(null)
@@ -728,9 +730,14 @@ export default function SettingsPage() {
               {t('settings.version')}
               {currentVersion ? ` · v${currentVersion}` : ''}
             </span>
-            <Button size="small" icon={<SyncOutlined />} loading={checkingUpdate} onClick={handleCheckUpdate}>
-              {t('update.check')}
-            </Button>
+            <Space size={8}>
+              <Button size="small" icon={<InfoCircleOutlined />} onClick={showAbout}>
+                {t('about.details')}
+              </Button>
+              <Button size="small" icon={<SyncOutlined />} loading={checkingUpdate} onClick={handleCheckUpdate}>
+                {t('update.check')}
+              </Button>
+            </Space>
           </div>
 
           <Space size={16} wrap>

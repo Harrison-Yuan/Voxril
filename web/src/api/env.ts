@@ -26,7 +26,29 @@ export interface MigrateProgress {
   message: string
 }
 
+/** 版本与运行环境信息（关于对话框用） */
+export interface AppInfo {
+  app_name: string
+  version: string
+  identifier: string
+  license: string
+  os: string
+  arch: string
+  cpu_cores: number
+  /** updater 的平台标识，对应 latest-<target>.json */
+  update_target: string
+  python_version: string | null
+  torch_version: string | null
+  ffmpeg_version: string | null
+  data_dir: string
+  workspace_root: string
+}
+
 export const envApi = {
+  async getAppInfo(): Promise<AppInfo> {
+    return invoke<AppInfo>('get_app_info')
+  },
+
   async getStatus(): Promise<EnvStatus> {
     return invoke<EnvStatus>('get_env_status')
   },
