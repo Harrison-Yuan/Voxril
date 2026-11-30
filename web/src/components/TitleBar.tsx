@@ -78,14 +78,21 @@ export default function TitleBar() {
     }
   }, [])
 
+  // 权限缺失或系统拒绝时静默失败即可，不能留 unhandled rejection
   const handleMinimize = () => {
-    getCurrentWindow().minimize()
+    getCurrentWindow()
+      .minimize()
+      .catch(() => {})
   }
   const handleMaximize = () => {
-    getCurrentWindow().toggleMaximize()
+    getCurrentWindow()
+      .toggleMaximize()
+      .catch(() => {})
   }
   const handleClose = () => {
-    getCurrentWindow().close()
+    getCurrentWindow()
+      .close()
+      .catch(() => {})
   }
 
   return (
@@ -151,13 +158,18 @@ export default function TitleBar() {
         </span>
       </Link>
 
-      {/* Nav */}
+      {/* Nav：`data-tauri-drag-region` 只对被点击的那个元素本身生效，
+          子元素不继承（见 Tauri 窗口自定义文档）。nav 用 flex:1 撑开，
+          右侧大片空白才是真正的可拖区域，所以属性必须挂在 nav 上，
+          否则鼠标基本都落在链接里，标题栏就等于拖不动 */}
       <nav
+        data-tauri-drag-region
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 2,
           flex: 1,
+          alignSelf: 'stretch',
         }}
       >
         {PRIMARY_NAV.map((item) => {

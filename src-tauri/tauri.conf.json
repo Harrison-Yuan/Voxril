@@ -56,7 +56,8 @@
         "fullscreen": false,
         "minWidth": 1200,
         "minHeight": 700,
-        "decorations": false
+        "decorations": false,
+        "dragDropEnabled": false
       },
       {
         "label": "desktop-lyrics",
@@ -72,7 +73,8 @@
         "skipTaskbar": true,
         "url": "/desktop-lyrics",
         "visible": false,
-        "backgroundColor": "#00000000"
+        "backgroundColor": "#00000000",
+        "dragDropEnabled": false
       }
     ],
     "security": {
