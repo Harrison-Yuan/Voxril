@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { listen } from '@tauri-apps/api/event'
 import { t } from '@/i18n/runtime'
+import { mergeProgress, parseDownloadProgress } from '@/lib/downloadProgress'
 
 export interface DownloadItem {
   id: string
@@ -75,19 +76,21 @@ export function initModelDownloadSync(): Promise<void> {
       if (!store.getDownloadItem(modelId)) store.startDownload(modelId)
       store.updateLog(modelId, message)
 
-      const pctMatch = message.match(/(\d+)%/)
-      const mbMatch = message.match(/(\d+(?:\.\d+)?)MB\)/)
-      const percent = pctMatch ? parseInt(pctMatch[1], 10) : -1
-      const mb = mbMatch ? parseFloat(mbMatch[1]) : 0
+      const item = useModelDownloadStore.getState().getDownloadItem(modelId)
+      if (!item) return
+      const parsed = parseDownloadProgress(message)
+      const next = mergeProgress(item, parsed)
+      if (next.percent !== item.percent || next.downloadedMb !== item.downloadedMb) {
+        store.updateProgress(modelId, next.percent, next.downloadedMb)
+      }
 
       // '下载完成' 是后端（tools/check_download_models.py 打印的日志）协议字面量，
       // 只用于匹配原始输出，不参与 i18n，改成 t() 会让进度判定失效
-      if (message.includes('下载完成')) {
-        store.updateProgress(modelId, 100, mb)
-        store.finishDownload(modelId)
+      if (parsed.done) {
         useModelDownloadStore.setState({ completedAt: Date.now() })
-      } else if (percent >= 0 || mb > 0) {
-        store.updateProgress(modelId, percent, mb)
+        // 让 100% 停留片刻再收掉：立刻移除会让进度条从 0% 直接消失，
+        // 用户看到的就是「上一秒还没动，下一秒就好了」
+        setTimeout(() => useModelDownloadStore.getState().finishDownload(modelId), 1500)
       }
     }
   ).then(() => undefined)

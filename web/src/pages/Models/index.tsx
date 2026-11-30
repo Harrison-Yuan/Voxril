@@ -478,11 +478,21 @@ export default function ModelsPage() {
               {dlItem && (
                 <div className="action-cell" style={{ lineHeight: '16px', overflow: 'hidden' }}>
                   <Progress
-                    percent={dlItem.percent >= 0 ? dlItem.percent : undefined}
+                    percent={dlItem.percent >= 0 ? dlItem.percent : 0}
                     size="small"
                     status="active"
                     style={{ marginBottom: 0 }}
-                    format={(p) => (dlItem.downloadedMb > 0 ? `${dlItem.downloadedMb.toFixed(0)} MB${p !== undefined ? ` (${p}%)` : ''}` : p !== undefined ? `${p}%` : t('dep.downloading'))}
+                    // 总大小未知时只报已下载的 MB（会一直增长），不要写成 0%——
+                    // 那看起来就像卡住了
+                    format={() =>
+                      dlItem.percent >= 0
+                        ? dlItem.downloadedMb > 0
+                          ? `${dlItem.downloadedMb.toFixed(0)} MB (${dlItem.percent}%)`
+                          : `${dlItem.percent}%`
+                        : dlItem.downloadedMb > 0
+                          ? `${dlItem.downloadedMb.toFixed(0)} MB`
+                          : t('dep.downloading')
+                    }
                   />
                   <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', height: 16, lineHeight: '16px' }}>
                     {dlItem.log}
