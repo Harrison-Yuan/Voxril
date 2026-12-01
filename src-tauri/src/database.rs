@@ -715,6 +715,24 @@ impl Database {
         .context("Failed to get output")
     }
 
+    /// 按路径取单条成品。`outputs.path` 有 UNIQUE 约束，所以最多一条。
+    /// 混音时要从人声成品继承参数快照，用不着把整张表读进内存再找。
+    pub async fn get_output_by_path(&self, path: String) -> Result<Option<OutputRecord>> {
+        self.conn.call(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized, params_json
+                 FROM outputs WHERE path = ?1",
+            )?;
+            match stmt.query_row([path], row_to_output) {
+                Ok(record) => Ok(Some(record)),
+                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                Err(e) => Err(tokio_rusqlite::Error::Rusqlite(e)),
+            }
+        })
+        .await
+        .context("Failed to get output by path")
+    }
+
     pub async fn set_output_starred(&self, id: i64, starred: bool) -> Result<()> {
         self.conn.call(move |conn| {
             conn.execute(
@@ -941,6 +959,35 @@ mod tests {
             .await
             .unwrap();
         assert!(db.list_outputs(None).await.unwrap().is_empty());
+
+        remove_db(&path);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn get_output_by_path_reads_single_record() {
+        let path = temp_db_path("by_path");
+        let db = Database::new(&path).await.unwrap();
+        let mk = |p: &str| OutputRecord {
+            id: 0,
+            kind: "converted".to_string(),
+            path: p.to_string(),
+            song: "枪火".to_string(),
+            voice: "harrison".to_string(),
+            run_id: None,
+            transpose: 0,
+            created_at: 1_700_000_000,
+            bytes: 1,
+            starred: false,
+            finalized: false,
+            params_json: Some(r#"{"index_rate":0.75}"#.to_string()),
+        };
+        db.upsert_output(mk("/tmp/a.wav")).await.unwrap();
+        db.upsert_output(mk("/tmp/b.wav")).await.unwrap();
+
+        let hit = db.get_output_by_path("/tmp/b.wav".to_string()).await.unwrap();
+        assert_eq!(hit.as_ref().and_then(|r| r.params_json.as_deref()), Some(r#"{"index_rate":0.75}"#));
+        // 路径不存在时返回 None，而不是报错——混音继承快照走的正是这条分支
+        assert!(db.get_output_by_path("/tmp/missing.wav".to_string()).await.unwrap().is_none());
 
         remove_db(&path);
     }

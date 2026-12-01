@@ -613,11 +613,23 @@ pub(crate) async fn do_merge_audio(
         Some(p) => Some(p),
         None => state
             .db
-            .list_outputs(None)
+            .get_output_by_path(vocal_path.clone())
             .await
             .ok()
-            .and_then(|records| records.into_iter().find(|r| r.path == vocal_path).and_then(|r| r.params_json)),
+            .flatten()
+            .and_then(|r| r.params_json),
     };
+    // 无论快照来自哪个路径，都要补上这次真正使用的增益：转换阶段的快照只记录转换
+    // 参数，不含 vocal_gain，缺它就没法复现「人声偏轻 / 偏响」这类问题
+    let params_json = params_json.map(|raw| {
+        match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(mut v) if v.is_object() => {
+                v["vocal_gain"] = serde_json::json!(vocal_gain);
+                v.to_string()
+            }
+            _ => raw,
+        }
+    });
 
     // 定位伴生 ffmpeg
     let ffmpeg = find_sidecar_ffmpeg(&state.project_root);
