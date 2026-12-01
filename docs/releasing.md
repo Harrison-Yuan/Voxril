@@ -22,6 +22,17 @@
 所以用 Tauri 的 `{{target}}` 占位各发一份：客户端请求 `latest-darwin-aarch64.json` /
 `latest-windows-x86_64.json`，互不覆盖。
 
+## Release 正文（更新说明）
+
+每次打 tag，两个 Release 工作流都会自动生成正文，方便用户判断是否升级：
+
+- 取「上一个 tag → 当前 tag」之间的提交，按 `feat` / `fix` / `perf`+`refactor` / 其他分组，
+  跳过 `chore(release)` 版本号提交；重打旧 tag 也会按同样规则重新生成
+- 下载方式、硬件要求与 macOS 排错等静态内容放在 `.github/release-body.md`，
+  两个平台共用，改文案只需改这一处
+- 正文末尾会说明应用内更新与「可跳过升级」的选项；分组依据是提交标题的类型前缀，
+  条目内容就是标题本身，因此提交信息要写清楚用户能感知的变化
+
 ## 应用内更新的签名密钥
 
 客户端用 `tauri.conf.json` 里 `plugins.updater.pubkey` 校验更新包，私钥只在 CI 使用：

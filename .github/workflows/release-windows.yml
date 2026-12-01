@@ -34,6 +34,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          # 生成更新说明需要完整历史与 tag，才能算出上一个版本
+          fetch-depth: 0
 
       - name: Fetch bundled Python runtime
         shell: bash
@@ -43,6 +45,62 @@ jobs:
         id: version
         shell: bash
         run: echo "value=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      # 更新说明：取上一个 tag 到当前 tag 的提交，按类型分组；重打 tag 也会重新生成。
+      # 静态的下载与硬件说明放在 .github/release-body.md，两个平台共用同一份。
+      # 两个平台生成的内容一致，谁后发布都会写入同样正文，不会互相覆盖出错。
+      - name: Generate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          SUBJECTS="$RUNNER_TEMP/release-subjects.txt"
+          PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          : > "$SUBJECTS"
+          if [ -n "$PREV" ]; then
+            git log --no-merges --pretty=format:'%s' "${PREV}..${TAG}" \
+              | grep -v -E '^chore\(release\)' > "$SUBJECTS" || true
+          fi
+
+          section() {
+            local title="$1" include="$2" exclude="${3:-}" body
+            if [ -n "$exclude" ]; then
+              body=$(grep -E "$include" "$SUBJECTS" | grep -v -E "$exclude" || true)
+            else
+              body=$(grep -E "$include" "$SUBJECTS" || true)
+            fi
+            body=$(printf '%s\n' "$body" | sed -E '/^$/d; s/^[a-z]+(\([^)]*\))?!?: //; s/^/- /' || true)
+            if [ -n "$body" ]; then
+              printf '### %s\n\n%s\n\n' "$title" "$body"
+            fi
+          }
+
+          {
+            echo "## 更新内容 / What's changed"
+            echo
+            if [ -z "$PREV" ]; then
+              echo "首个版本 / Initial release."
+              echo
+            elif [ ! -s "$SUBJECTS" ]; then
+              echo "没有新的提交记录（重打 tag）/ No new commits (tag rebuilt)."
+              echo
+            else
+              echo "从 \`$PREV\` 到 \`$TAG\` / From \`$PREV\` to \`$TAG\`:"
+              echo
+              section "✨ 新功能 / Features" '^(feat)(\([^)]*\))?!?:'
+              section "🐛 修复 / Fixes" '^(fix)(\([^)]*\))?!?:'
+              section "⚡ 优化 / Improvements" '^(perf|refactor)(\([^)]*\))?!?:'
+              section "📝 其他 / Other" '^[a-z]+(\([^)]*\))?!?:' '^(feat|fix|perf|refactor)(\([^)]*\))?!?:'
+              echo
+            fi
+            echo "> 新版本会在标题栏提示，可直接在应用内升级；v0.4.0 及更早版本需手动安装一次。"
+            echo "> New versions are announced in the title bar and can be updated in-app; builds v0.4.0 and earlier need one manual install."
+            echo "> 想留在旧版本可以跳过升级，历史安装包仍可在 Releases 中找到。"
+            echo "> You can skip the update and stay on the current version; older installers remain available in Releases."
+            echo
+            cat .github/release-body.md
+          } > "$NOTES"
+          cat "$NOTES"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -159,6 +217,8 @@ jobs:
           prerelease: false
           allow_updates: true
           fail_on_unmatched_files: true
+          # 正文 = 自动生成的更新内容 + 共用的下载/硬件说明
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/SHA256SUMS-windows.txt
