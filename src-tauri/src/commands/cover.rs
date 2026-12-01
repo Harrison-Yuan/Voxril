@@ -7,6 +7,7 @@
 use crate::commands::infer::{self, ConvertRequest};
 use crate::commands::uvr::{self, SeparateRequest};
 use crate::state::AppState;
+use crate::task_scheduler::TaskKind;
 use crate::workspace_layout::WorkspaceLayout;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,6 @@ use tauri::{Emitter, State};
 /// 一键流程默认使用的人声分离模型（与分离页默认值一致）。
 const DEFAULT_SEPARATOR_MODEL: &str = "model_bs_roformer_ep_317_sdr_12.9755.ckpt";
 const COVER_EVENT: &str = "cover-progress";
-const COVER_LOCK: &str = "cover";
 
 /// 生成配置。未传时使用默认值，即“不配置直接一键生成”。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,26 +109,13 @@ pub async fn cover_generate(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<CoverResponse, String> {
-    // 全局重任务互斥：与训练/分离/转换共用一把锁，训练进程已退出时自动清除僵尸锁。
-    {
-        let mut task = state.active_heavy_task.lock().await;
-        if let Some(ref running) = *task {
-            let zombie_train = running == "train" && !is_train_process_alive();
-            if !zombie_train {
-                return Err(format!(
-                    "系统当前有任务正在运行: [{}]，请等待其完成后再生成翻唱。",
-                    running
-                ));
-            }
-            eprintln!("[cover] 检测到训练进程已退出，自动清除任务锁");
-            *task = None;
-        }
-        *task = Some(COVER_LOCK.to_string());
-    }
+    // 一键翻唱独占加速器槽位：内部三个阶段共用同一个守卫，
+    // 避免逐阶段抢锁时出现「交接竞态」（前一步释放、后一步被别的任务插进来）。
+    let slot = state.tasks.acquire(TaskKind::Cover).await?;
 
     let result = run_cover(&request, &event_id, &state, &app).await;
 
-    // 无论成功失败：清掉本阶段可能残留的进程并释放令牌。
+    // 无论成功失败：清掉本阶段可能残留的进程，然后归还槽位
     {
         let mut pids = Vec::new();
         if let Some(pid) = state.uvr_pid.lock().await.take() {
@@ -140,11 +127,8 @@ pub async fn cover_generate(
         for pid in pids {
             crate::process_killer::kill_pid(pid);
         }
-        let mut lock = state.active_heavy_task.lock().await;
-        if lock.as_deref() == Some(COVER_LOCK) {
-            *lock = None;
-        }
     }
+    slot.release().await;
 
     result
 }
@@ -161,10 +145,7 @@ pub async fn cancel_cover(state: State<'_, AppState>) -> Result<(), String> {
     for pid in pids {
         crate::process_killer::kill_pid(pid);
     }
-    let mut lock = state.active_heavy_task.lock().await;
-    if lock.as_deref() == Some(COVER_LOCK) {
-        *lock = None;
-    }
+    state.tasks.release_kind(TaskKind::Cover).await;
     Ok(())
 }
 
@@ -186,7 +167,7 @@ async fn run_cover(
     // 每次任务独立目录，避免同名歌曲的人声/伴奏互相覆盖。
     let job_dir = {
         let workspace = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace).cover_job_dir(&job_id_for(&song_path))
+        WorkspaceLayout::new(&*workspace).cover_job_dir(&job_id_for(&song_path))
     };
     std::fs::create_dir_all(&job_dir).map_err(|e| format!("创建翻唱任务目录失败: {}", e))?;
 
@@ -279,7 +260,7 @@ pub async fn list_cover_voices(state: State<'_, AppState>) -> Result<Vec<CoverVo
     let entries = infer::collect_models(&state).await?;
     let assets_root = {
         let workspace = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace).assets_root()
+        WorkspaceLayout::new(&*workspace).assets_root()
     };
 
     // voice -> (model_name, tier, epoch, updated_at)
@@ -356,7 +337,7 @@ fn cover_params_key(voice: &str) -> String {
     format!("cover_params:{}", voice)
 }
 
-/// 权重优先级：归档权重 > 训练检查点 > 旧布局 model.pth；同层再比 epoch 与修改时间。
+/// 权重优先级：归档权重 > 训练检查点 > 未归档 model.pth；同层再比 epoch 与修改时间。
 fn model_preference(entry: &str) -> (u8, i64) {
     let tier = if entry.contains("/weights/") {
         3
@@ -370,7 +351,7 @@ fn model_preference(entry: &str) -> (u8, i64) {
 
 /// 从文件名中取最大的 `_e<数字>` / `-e<数字>`，解析不到返回 0。
 ///
-/// 两种分隔符都要识别：旧布局检查点形如 `harrison/2_40k/checkpoints/x_e12_s2400.pth`，
+/// 两种分隔符都要识别：导入音色的检查点形如 `harrison/2_40k/checkpoints/x_e12_s2400.pth`，
 /// 而本项目的训练产物命名是 `{voice}-{run_id}-e{epoch}.pth`（如 `harrison-261122-0156-e150.pth`）。
 fn checkpoint_epoch(name: &str) -> i64 {
     let bytes = name.as_bytes();
@@ -420,10 +401,6 @@ fn job_id_for(song_path: &str) -> String {
         Local::now().format("%y%m%d-%H%M%S"),
         if safe.is_empty() { "song" } else { safe }
     )
-}
-
-fn is_train_process_alive() -> bool {
-    crate::process_killer::is_process_running("train.py")
 }
 
 #[cfg(test)]

@@ -2,6 +2,11 @@
 
 状态：待评审（不含代码改动）
 基线数据：2026-11-22 在 `~/Desktop/my_voice_training` 与本机仓库实测
+
+> 2026-12 更新：本文中的 v1 布局与 `layout.json` 双布局兼容、迁移向导方案已废弃。
+> 现版本只保留一套四层布局（`inputs/` `work/` `outputs/` `models/`），
+> 工作区固定为数据目录下的 `workspace/` 子目录，不再有布局检测与迁移逻辑。
+> 文中涉及的旧目录名（`experiments/`、`separated/` 等）与迁移映射仅作历史背景。
 范围：训练管线产物、推理/混音产物、工作区目录布局、清理策略、批次标识
 非目标：模型音质、训练超参、实时直播链路、Rust 构建缓存优化
 
@@ -207,7 +212,7 @@ my_voice_training/
 - 主路径：`train.py` 进程退出且末轮 epoch == 目标 epoch → 归档 → R1
 - 索引完成（`train_index` 成功）→ 归档 index → 允许回收 `3_feature768/`（当前它只在 UI 显示 index 就绪后才有二次利用价值）
 - 兜底：启动时只清理"无任何 `run.json` 引用且 mtime > 30 天"的孤儿，绝不清当前批
-- 互斥：`state.active_heavy_task == "train"` 期间禁止任何回收（复用现有令牌 `train.rs:434`）
+- 互斥：`state.tasks.busy_label()` 非空（加速器任务 / CPU 阶段 / 直播任一占用）期间禁止任何回收
 
 理由见 D1 与本轮实操：训练进行到 epoch 142 时，`0_gt_wavs`/`3_feature768` 正被 dataloader 读取。
 
@@ -387,7 +392,7 @@ outputs(id INTEGER PRIMARY KEY, kind TEXT,        -- converted | mixed | final
 | 迁移中断导致数据半新半旧 | 逐项 rename + 失败即回滚；迁移前校验同卷与空间；`.trash` 与 `layout.json` 保留映射 |
 | 新命名让旧产物列表不兼容 | 读取侧正则匹配两代格式，写入侧只用新格式 |
 | `list_models` 结构变更冲击前端 | 新增 `list_runs` 命令并行提供，旧命令返回值保持可解析 |
-| 训练中途删除（历史事故点） | 回收仅在 `train.py` 退出后触发，`active_heavy_task` 期间全局禁用删除路径 |
+| 训练中途删除（历史事故点） | 回收仅在 `train.py` 退出后触发，任务调度器判定忙（`tasks.busy_label()`）期间全局禁用删除路径 |
 
 ---
 

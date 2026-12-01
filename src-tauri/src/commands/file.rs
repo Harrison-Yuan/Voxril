@@ -3,7 +3,7 @@ use crate::run_manifest::{self, StageStatus};
 use crate::state::AppState;
 use crate::utils;
 use crate::workspace_layout::{
-    parse_run_target, OutputKind, RunTarget, WorkspaceLayout,
+    parse_run_target, RunTarget, WorkspaceLayout,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -105,7 +105,7 @@ pub async fn list_dataset_audio(
         return Err(format!("未知的数据集类别: {}", kind));
     }
     let workspace_root = state.workspace_root.read().await;
-    let dir = crate::workspace_layout::WorkspaceLayout::detect(&*workspace_root)
+    let dir = crate::workspace_layout::WorkspaceLayout::new(&*workspace_root)
         .datasets_root()
         .join(&kind);
     collect_audio_files(&dir)
@@ -167,15 +167,15 @@ struct BatchTarget {
 }
 
 impl BatchTarget {
-    /// 只接受 `<voice>/<run_id>`；尚未建批或旧布局工作位都拒绝。
+    /// 只接受 `<voice>/<run_id>`；尚未建批或外部导入的音色都拒绝。
     fn parse(exp_dir: &str) -> Result<Self, String> {
         match parse_run_target(exp_dir)? {
             RunTarget::Batch { voice, run_id } => Ok(Self { voice, run_id }),
             RunTarget::New { .. } => {
                 Err("该声音尚未建立训练批次，请先完成数据预处理".to_string())
             }
-            RunTarget::Legacy => Err(format!(
-                "旧布局工作位不支持批次操作：{}（请先完成工作区迁移）",
+            RunTarget::Imported => Err(format!(
+                "外部导入的音色不支持批次操作：{}",
                 exp_dir
             )),
         }
@@ -197,8 +197,9 @@ struct BatchContext {
 }
 
 /// 重任务运行期间全局禁用删除，避免训练中途删除产物（历史事故点）。
+/// 调度器的 busy_label 已经覆盖「加速器任务 + CPU 阶段 + 直播」三类。
 async fn ensure_idle(state: &State<'_, AppState>) -> Result<(), String> {
-    match state.active_heavy_task.lock().await.clone() {
+    match state.tasks.busy_label().await {
         Some(task) => Err(format!(
             "系统当前有任务正在运行：[{}]，请等待完成后再执行删除或回收。",
             task
@@ -210,7 +211,7 @@ async fn ensure_idle(state: &State<'_, AppState>) -> Result<(), String> {
 async fn load_batch(state: &State<'_, AppState>, exp_dir: &str) -> Result<BatchContext, String> {
     let target = BatchTarget::parse(exp_dir)?;
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
+    let layout = WorkspaceLayout::new(&workspace_root);
     let work_dir = layout.run_path(exp_dir);
     if !work_dir.is_dir() {
         return Err(format!("批次工作位不存在：{}", work_dir.display()));
@@ -408,13 +409,7 @@ pub async fn remove_index_artifacts(
 
 /// 在 outputs 下查找引用了该批次的成品文件（保护规则 §4.4-1）。
 fn find_output_references(layout: &WorkspaceLayout, run_id: &str) -> Vec<String> {
-    let mut roots = vec![
-        layout.output_dir(OutputKind::Vocal),
-        layout.output_dir(OutputKind::Mixed),
-        layout.final_output_dir(),
-    ];
-    roots.sort();
-    roots.dedup();
+    let roots = [layout.draft_dir(), layout.final_output_dir()];
 
     let mut hits = Vec::new();
     for root in roots {

@@ -98,35 +98,53 @@ MODELS = {
 }
 
 UVR_REPO = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models"
+# audio-separator 官方托管的权重/配置 release，MDX-Net 之外的 RoFormer 系模型在这里
+AS_MODEL_REPO = "https://github.com/nomadkaraoke/python-audio-separator/releases/download/model-configs"
+# 社区镜像池：原样托管官方发布的分离模型（TRvlvr 的 MDX-Net 系 + audio-separator 的 RoFormer 系）。
+# 逐个核对过 Content-Length，与官方 release 字节一致，因此两边可以共用同一份 SHA256。
+# 走 HuggingFace 的好处是能复用 _hf_endpoints() 的官方/镜像探测，国内明显快于 GitHub release 直连。
+UVR_MIRROR_REPO = "Politrees/UVR_resources"
 UVR_MODEL_DIR = ASSETS_DIR / "uvr_models"
 UVR_MODELS_DEF = {
     "bs_roformer": {
         "filename": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
         "url": f"{UVR_REPO}/model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "mirror_path": "models/Roformer/BandSplit/model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "sha256": "5b84f37e8d444c8cb30c79d77f613a41c05868ff9c9ac6c7049c00aefae115aa",
         "min_mb": 400,
         "name": "BS-RoFormer (人声/伴奏分离)",
     },
     "inst_main": {
         "filename": "UVR_MDXNET_Main.onnx",
         "url": f"{UVR_REPO}/UVR_MDXNET_Main.onnx",
+        "mirror_path": "models/MDXNet/UVR_MDXNET_Main.onnx",
+        "sha256": "8289784cda38543ff431add4070662813311a8cccfc0112ca82f76d9dba2b4ca",
         "min_mb": 40,
         "name": "MDX-Net Main Vocals (主唱提取)",
     },
+    # Karaoke 槽位改用 MelBand RoFormer（aufr33/viperx）：主唱 SDR 9.45 vs MDX-B Karaoke 7.42，
+    # 是现有分离选项里差距最大的一档；配置 yaml 由 audio-separator 按注册名自行拉取。
     "karaoke": {
-        "filename": "UVR-MDX-NET-KARA_2.onnx",
-        "url": f"{UVR_REPO}/UVR-MDX-NET-KARA_2.onnx",
-        "min_mb": 40,
-        "name": "MDX-Net Karaoke 2 (去和声)",
+        "filename": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "url": f"{AS_MODEL_REPO}/mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "mirror_path": "models/Roformer/MelBand/mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "sha256": "1de20d459332fe8869aeb01327a31df0032262706e1365114e852dc271779813",
+        "min_mb": 800,
+        "name": "MelBand Karaoke (主唱/和声分离)",
     },
     "voc_ft": {
         "filename": "UVR-MDX-NET-Voc_FT.onnx",
         "url": f"{UVR_REPO}/UVR-MDX-NET-Voc_FT.onnx",
+        "mirror_path": "models/MDXNet/UVR-MDX-NET-Voc_FT.onnx",
+        "sha256": "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
         "min_mb": 40,
         "name": "MDX-Net Voc FT (经典提取)",
     },
     "kim_vocal": {
         "filename": "Kim_Vocal_2.onnx",
         "url": f"{UVR_REPO}/Kim_Vocal_2.onnx",
+        "mirror_path": "models/MDXNet/Kim_Vocal_2.onnx",
+        "sha256": "ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b",
         "min_mb": 40,
         "name": "Kim Vocal 2 (清晰人声)",
     },
@@ -227,8 +245,17 @@ def _model_urls(model_key):
 
 
 def _uvr_urls(model_key):
+    """UVR 分离模型的下载源顺序。
+
+    镜像池与官方 release 字节一致，且 HuggingFace 端点带官方/镜像自动切换，
+    因此非 official 模式下优先 HF，GitHub 直链及其加速前缀作为回退。
+    """
     info = UVR_MODELS_DEF[model_key]
-    return _gh_urls(info["url"]) if info.get("url") else []
+    gh_urls = _gh_urls(info["url"]) if info.get("url") else []
+    if SOURCE == "official" or not info.get("mirror_path"):
+        return gh_urls
+    hf_urls = _hf_urls(UVR_MIRROR_REPO, info["mirror_path"])
+    return hf_urls + gh_urls
 
 
 def _is_html_content(data):
@@ -530,7 +557,7 @@ def download_uvr_model(model_key="bs_roformer"):
 
     urls = _uvr_urls(model_key)
     if urls:
-        dl_file(urls, uvr_path, min_mb=min_mb)
+        dl_file(urls, uvr_path, min_mb=min_mb, sha256=model_def.get("sha256"))
     else:
         print(f"[MODEL] 下载中 {filename} ...", flush=True)
         from audio_separator.separator import Separator

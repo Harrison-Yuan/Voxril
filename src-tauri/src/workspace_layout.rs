@@ -1,129 +1,72 @@
-//! 工作区目录布局：v1（现状）与 v2（目标）两套路径的唯一解析入口。
+//! 工作区目录布局：「进 / 算 / 出 / 留」四层结构的唯一解析入口。
 //!
 //! 设计依据：docs/ARTIFACT_LIFECYCLE_AND_WORKSPACE_LAYOUT.md §5。
-//! 原则：`layout.json` 缺失即走 v1，保证不迁移也能用；所有路径拼接都必须经过本模块。
+//! 工作区固定为 `<数据目录>/workspace`，只有这一套布局；所有路径拼接都必须经过本模块。
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 布局标记文件，放在工作区根目录。
-pub const LAYOUT_FILE: &str = "layout.json";
-/// 目标布局版本。
-pub const LAYOUT_SCHEMA_VERSION: u32 = 2;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutVersion {
-    /// 现状：`experiments/`、`converted/`、`mixed/`、`separated/`、`uvr_models/` 平铺在根目录。
-    V1,
-    /// 目标：`inputs/`（进）、`work/`（算）、`outputs/`（出）、`models/`（留）。
-    V2,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputKind {
-    /// 转换后的人声
-    Vocal,
-    /// 与人声混音后的成品
-    Mixed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MigrationEntry {
-    pub from: String,
-    pub to: String,
-}
-
-/// `layout.json` 内容。迁移完成后写入，读侧据此决定路径语义。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LayoutFile {
-    pub version: u32,
-    pub migrated_at: i64,
-    #[serde(default)]
-    pub mapping: Vec<MigrationEntry>,
-}
+/// 新建工作区时一次性建立的目录，让「进/算/出/留」在文件管理器里一眼可见。
+pub const SKELETON_DIRS: [&str; 9] = [
+    "inputs/raw",
+    "inputs/training",
+    "work/runs",
+    "work/datasets",
+    "work/cache",
+    "work/cover",
+    "outputs/draft",
+    "outputs/final",
+    "models",
+];
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceLayout {
     root: PathBuf,
-    version: LayoutVersion,
 }
 
 impl WorkspaceLayout {
-    /// 探测布局版本：`layout.json` 存在且 version >= 2 时为 v2，其余一律 v1。
-    pub fn detect(root: impl Into<PathBuf>) -> Self {
-        let root = root.into();
-        let version = match read_layout_file(&root) {
-            Some(file) if file.version >= LAYOUT_SCHEMA_VERSION => LayoutVersion::V2,
-            _ => LayoutVersion::V1,
-        };
-        Self { root, version }
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    pub fn version(&self) -> LayoutVersion {
-        self.version
-    }
-
-    pub fn is_v2(&self) -> bool {
-        self.version == LayoutVersion::V2
-    }
-
     /// 用户原始素材（不可再生）。
     pub fn inputs_raw_dir(&self) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.clone(),
-            LayoutVersion::V2 => self.root.join("inputs").join("raw"),
-        }
+        self.root.join("inputs").join("raw")
     }
 
     /// 某个声音的训练源音频。
     pub fn inputs_training_dir(&self, voice: &str) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.join(voice),
-            LayoutVersion::V2 => self.root.join("inputs").join("training").join(voice),
-        }
+        self.root.join("inputs").join("training").join(voice)
     }
 
-    /// 分离后的人声/伴奏（v1：`separated/`，v2：`work/datasets/`）。
+    /// 分离后的人声/伴奏。
     pub fn datasets_root(&self) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.join("separated"),
-            LayoutVersion::V2 => self.root.join("work").join("datasets"),
-        }
+        self.root.join("work").join("datasets")
     }
 
-    /// 批次工作位根目录（v1：`experiments/`，v2：`work/runs/`）。
+    /// 批次工作位根目录。
     pub fn runs_root(&self) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.join("experiments"),
-            LayoutVersion::V2 => self.root.join("work").join("runs"),
-        }
+        self.root.join("work").join("runs")
     }
 
-    /// 批次工作位目录。`exp_dir` 形如 `<voice>/<run_id>`（v1 为 `<voice>/v2_40k`）。
+    /// 批次工作位目录。`exp_dir` 形如 `<voice>/<run_id>`。
     pub fn run_path(&self, exp_dir: &str) -> PathBuf {
         self.runs_root().join(exp_dir)
     }
 
-    /// 派生缓存（v1：`uvr_models/`，v2：`work/cache/`）。
+    /// 派生缓存（UVR 模型、训练中间集等）。
     pub fn cache_root(&self) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.join("uvr_models"),
-            LayoutVersion::V2 => self.root.join("work").join("cache"),
-        }
+        self.root.join("work").join("cache")
     }
 
-    /// 一键翻唱任务中间产物根目录（v1：`cover_jobs/`，v2：`work/cover/`）。
+    /// 一键翻唱任务中间产物根目录。
     pub fn cover_jobs_root(&self) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.join("cover_jobs"),
-            LayoutVersion::V2 => self.root.join("work").join("cover"),
-        }
+        self.root.join("work").join("cover")
     }
 
     /// 一键翻唱任务的中间产物目录，每次生成独立一个，避免不同歌曲的人声/伴奏互相覆盖。
@@ -131,15 +74,9 @@ impl WorkspaceLayout {
         self.cover_jobs_root().join(job_id)
     }
 
-    /// 转换/混音产物的输出目录。v1 两个目录分离，v2 统一进 `outputs/draft`。
-    pub fn output_dir(&self, kind: OutputKind) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => match kind {
-                OutputKind::Vocal => self.root.join("converted"),
-                OutputKind::Mixed => self.root.join("mixed"),
-            },
-            LayoutVersion::V2 => self.root.join("outputs").join("draft"),
-        }
+    /// 转换/混音产物的草稿目录（人声与成品混放，类型按文件名识别）。
+    pub fn draft_dir(&self) -> PathBuf {
+        self.root.join("outputs").join("draft")
     }
 
     /// 用户定稿的成品（永不自动清理）。
@@ -147,15 +84,12 @@ impl WorkspaceLayout {
         self.root.join("outputs").join("final")
     }
 
-    /// 声音资产根目录（v1 与工作位共用 `experiments/`，v2 独立到 `models/`）。
+    /// 声音资产根目录。
     pub fn assets_root(&self) -> PathBuf {
-        match self.version {
-            LayoutVersion::V1 => self.root.join("experiments"),
-            LayoutVersion::V2 => self.root.join("models"),
-        }
+        self.root.join("models")
     }
 
-    /// 声音资产目录（v1：`experiments/<voice>/`，v2：`models/<voice>/`）。
+    /// 声音资产目录：`models/<voice>/`。
     pub fn voice_assets_dir(&self, voice: &str) -> PathBuf {
         self.assets_root().join(voice)
     }
@@ -174,6 +108,16 @@ impl WorkspaceLayout {
     pub fn trash_dir(&self) -> PathBuf {
         self.root.join(".trash")
     }
+
+    /// 建立四层目录骨架；已存在的目录不动。
+    pub fn ensure_skeleton(&self) -> Result<()> {
+        for dir in SKELETON_DIRS {
+            let path = self.root.join(dir);
+            fs::create_dir_all(&path)
+                .with_context(|| format!("创建工作区目录失败: {}", path.display()))?;
+        }
+        Ok(())
+    }
 }
 
 /// `exp_dir` 的三种形态。前端只传声音名或 `<声音名>/<批次号>`，目录名的解析集中在此。
@@ -183,8 +127,8 @@ pub enum RunTarget {
     New { voice: String },
     /// `<voice>/<batch>`：已建批次。
     Batch { voice: String, run_id: String },
-    /// `<voice>/<其它目录>`：旧布局工作位（如 `v2_40k`），不参与批次化。
-    Legacy,
+    /// `<voice>/<其它目录>`：外部导入音色的版本目录（如 `v2_40k`），不参与批次化。
+    Imported,
 }
 
 /// 单个路径段是否可作为工作区子目录名。
@@ -216,32 +160,12 @@ pub fn parse_run_target(exp_dir: &str) -> std::result::Result<RunTarget, String>
             voice: voice.to_string(),
             run_id: second.to_string(),
         }),
-        [_, _] => Ok(RunTarget::Legacy),
+        [_, _] => Ok(RunTarget::Imported),
         _ => Err(format!(
             "实验目录名不合法：{}（应为 <声音名> 或 <声音名>/<批次号>）",
             exp_dir
         )),
     }
-}
-
-pub fn layout_file_path(root: &Path) -> PathBuf {
-    root.join(LAYOUT_FILE)
-}
-
-pub fn read_layout_file(root: &Path) -> Option<LayoutFile> {
-    let content = fs::read_to_string(layout_file_path(root)).ok()?;
-    serde_json::from_str(&content).ok()
-}
-
-pub fn write_layout_file(root: &Path, file: &LayoutFile) -> Result<()> {
-    fs::create_dir_all(root)
-        .with_context(|| format!("创建工作区目录失败: {}", root.display()))?;
-    let json = serde_json::to_string_pretty(file)?;
-    let tmp = layout_file_path(root).with_extension("json.tmp");
-    fs::write(&tmp, json).with_context(|| format!("写入 layout.json 失败: {}", tmp.display()))?;
-    fs::rename(&tmp, layout_file_path(root))
-        .with_context(|| "提交 layout.json 失败".to_string())?;
-    Ok(())
 }
 
 /// 递归统计目录或文件的字节数；路径不存在时返回 0。
@@ -299,33 +223,6 @@ pub fn hardlink_or_copy(src: &Path, dst: &Path) -> Result<LinkOutcome> {
     }
 }
 
-/// 判断两个路径是否在同一卷（硬链接前提）。目标不存在时向上找最近的已存在祖先。
-#[cfg(unix)]
-pub fn same_volume(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    fn dev_of(path: &Path) -> Option<u64> {
-        let mut cur = Some(path);
-        while let Some(p) = cur {
-            if let Ok(meta) = fs::metadata(p) {
-                return Some(meta.dev());
-            }
-            cur = p.parent();
-        }
-        None
-    }
-
-    match (dev_of(a), dev_of(b)) {
-        (Some(x), Some(y)) => x == y,
-        _ => false,
-    }
-}
-
-#[cfg(not(unix))]
-pub fn same_volume(_a: &Path, _b: &Path) -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,63 +238,48 @@ mod tests {
     }
 
     #[test]
-    fn detect_defaults_to_v1_without_layout_file() {
-        let root = temp_root("v1");
-        let layout = WorkspaceLayout::detect(&root);
-        assert_eq!(layout.version(), LayoutVersion::V1);
-        assert_eq!(layout.runs_root(), root.join("experiments"));
-        assert_eq!(layout.output_dir(OutputKind::Vocal), root.join("converted"));
-        assert_eq!(layout.output_dir(OutputKind::Mixed), root.join("mixed"));
-        assert_eq!(layout.datasets_root(), root.join("separated"));
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn detect_reads_v2_layout_file() {
+    fn paths_follow_the_four_layer_layout() {
         let root = temp_root("v2");
-        write_layout_file(
-            &root,
-            &LayoutFile {
-                version: LAYOUT_SCHEMA_VERSION,
-                migrated_at: 1,
-                mapping: vec![MigrationEntry {
-                    from: "experiments".to_string(),
-                    to: "work/runs".to_string(),
-                }],
-            },
-        )
-        .unwrap();
-
-        let layout = WorkspaceLayout::detect(&root);
-        assert_eq!(layout.version(), LayoutVersion::V2);
-        assert!(layout.is_v2());
+        let layout = WorkspaceLayout::new(&root);
+        assert_eq!(layout.root(), root.as_path());
         assert_eq!(layout.runs_root(), root.join("work").join("runs"));
-        assert_eq!(layout.run_path("harrison/261122-0156"), root.join("work").join("runs").join("harrison").join("261122-0156"));
+        assert_eq!(
+            layout.run_path("harrison/261122-0156"),
+            root.join("work").join("runs").join("harrison").join("261122-0156")
+        );
         assert_eq!(layout.datasets_root(), root.join("work").join("datasets"));
         assert_eq!(layout.cache_root(), root.join("work").join("cache"));
-        assert_eq!(layout.output_dir(OutputKind::Vocal), root.join("outputs").join("draft"));
-        assert_eq!(layout.output_dir(OutputKind::Mixed), root.join("outputs").join("draft"));
+        assert_eq!(layout.cover_jobs_root(), root.join("work").join("cover"));
+        assert_eq!(layout.draft_dir(), root.join("outputs").join("draft"));
         assert_eq!(layout.final_output_dir(), root.join("outputs").join("final"));
-        assert_eq!(layout.weights_dir("harrison"), root.join("models").join("harrison").join("weights"));
-        assert_eq!(layout.run_manifests_dir("harrison"), root.join("models").join("harrison").join("runs"));
-        assert_eq!(layout.inputs_training_dir("harrison"), root.join("inputs").join("training").join("harrison"));
+        assert_eq!(layout.assets_root(), root.join("models"));
+        assert_eq!(
+            layout.weights_dir("harrison"),
+            root.join("models").join("harrison").join("weights")
+        );
+        assert_eq!(
+            layout.run_manifests_dir("harrison"),
+            root.join("models").join("harrison").join("runs")
+        );
+        assert_eq!(
+            layout.inputs_training_dir("harrison"),
+            root.join("inputs").join("training").join("harrison")
+        );
+        assert_eq!(layout.inputs_raw_dir(), root.join("inputs").join("raw"));
         assert_eq!(layout.trash_dir(), root.join(".trash"));
-
-        let file = read_layout_file(&root).unwrap();
-        assert_eq!(file.version, LAYOUT_SCHEMA_VERSION);
-        assert_eq!(file.mapping.len(), 1);
         fs::remove_dir_all(&root).ok();
     }
 
     #[test]
-    fn v1_paths_stay_unchanged() {
-        let root = temp_root("v1paths");
-        let layout = WorkspaceLayout::detect(&root);
-        assert_eq!(layout.run_path("harrison/v2_40k"), root.join("experiments").join("harrison").join("v2_40k"));
-        assert_eq!(layout.cache_root(), root.join("uvr_models"));
-        assert_eq!(layout.weights_dir("harrison"), root.join("experiments").join("harrison").join("weights"));
-        assert_eq!(layout.inputs_raw_dir(), root);
-        assert_eq!(layout.inputs_training_dir("harrison"), root.join("harrison"));
+    fn ensure_skeleton_creates_every_layer() {
+        let root = temp_root("skeleton");
+        let layout = WorkspaceLayout::new(&root);
+        layout.ensure_skeleton().unwrap();
+        // 幂等：重复调用不报错
+        layout.ensure_skeleton().unwrap();
+        for dir in SKELETON_DIRS {
+            assert!(root.join(dir).is_dir(), "missing {}", dir);
+        }
         fs::remove_dir_all(&root).ok();
     }
 
@@ -421,14 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn same_volume_is_true_within_one_temp_dir() {
-        let root = temp_root("vol");
-        fs::create_dir_all(root.join("a")).unwrap();
-        assert!(same_volume(&root.join("a"), &root.join("b")));
-        fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
     fn parse_run_target_distinguishes_three_forms() {
         assert_eq!(
             parse_run_target("harrison").unwrap(),
@@ -440,10 +314,10 @@ mod tests {
             parse_run_target("harrison/261122-0156").unwrap(),
             RunTarget::Batch {
                 voice: "harrison".to_string(),
-                run_id: "261122-0156".to_string()
+                run_id: "261122-0156".to_string(),
             }
         );
-        assert_eq!(parse_run_target("harrison/v2_40k").unwrap(), RunTarget::Legacy);
+        assert_eq!(parse_run_target("harrison/v2_40k").unwrap(), RunTarget::Imported);
         assert!(parse_run_target("..").is_err());
         assert!(parse_run_target("harrison/v2_40k/extra").is_err());
     }

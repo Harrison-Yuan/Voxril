@@ -25,51 +25,10 @@ pub async fn get_workspace(state: State<'_, AppState>) -> Result<WorkspaceRespon
 #[tauri::command]
 pub async fn get_datasets_root(state: State<'_, AppState>) -> Result<String, String> {
     let workspace = state.workspace_root.read().await;
-    Ok(crate::workspace_layout::WorkspaceLayout::detect(&*workspace)
+    Ok(crate::workspace_layout::WorkspaceLayout::new(&*workspace)
         .datasets_root()
         .to_string_lossy()
         .to_string())
-}
-
-#[tauri::command]
-pub async fn set_workspace(
-    workspace: String,
-    state: State<'_, AppState>,
-) -> Result<WorkspaceResponse, String> {
-    let workspace_path = std::path::PathBuf::from(&workspace);
-    
-    tokio::fs::create_dir_all(&workspace_path)
-        .await
-        .map_err(|e| format!("Failed to create workspace directory: {}", e))?;
-
-    let mut workspace_root = state.workspace_root.write().await;
-    *workspace_root = workspace_path.clone();
-
-    let config_path = dirs::home_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join(".rvc-workspace-config.json");
-    let config = serde_json::json!({
-        "workspaceRoot": workspace
-    });
-    
-    tokio::fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap())
-        .await
-        .map_err(|e| format!("Failed to save workspace config: {}", e))?;
-
-    Ok(WorkspaceResponse { workspace })
-}
-
-#[tauri::command]
-pub async fn select_workspace(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
-    
-    let folder = app
-        .dialog()
-        .file()
-        .set_title("选择工作目录")
-        .blocking_pick_folder();
-
-    Ok(folder.map(|p| p.to_string()))
 }
 
 /// 深度清理构建缓存（target/、web/dist/、node_modules/.cache 等）

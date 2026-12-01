@@ -190,9 +190,20 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
         collate_fn = TextAudioCollateMultiNSFsid()
     else:
         collate_fn = TextAudioCollate()
+    # DataLoader 进程数优先采用宿主按实时资源下发的值；未注入时保持原来按设备一刀切。
+    # MPS 上多进程 DataLoader 容易踩共享内存与 fork 安全问题，因此仍给它一个上限。
+    try:
+        _workers_from_host = int(os.environ.get("VOXRIL_TRAIN_NUM_WORKERS", "0") or 0)
+    except ValueError:
+        _workers_from_host = 0
+    _workers_default = 0 if str(device) == "mps" else (2 if str(device) == "cuda" else 0)
+    if str(device) == "mps":
+        num_workers = min(_workers_from_host, 2)
+    else:
+        num_workers = _workers_from_host or _workers_default
     train_loader = DataLoader(
         train_dataset,
-        num_workers=0 if str(device) == "mps" else (2 if str(device) == "cuda" else 0),
+        num_workers=num_workers,
         shuffle=False,
         pin_memory=False,
         collate_fn=collate_fn,

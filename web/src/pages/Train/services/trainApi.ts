@@ -10,10 +10,10 @@ export interface ApiResponse {
 export interface ExperimentSummary {
   voice: string
   run_id: string
-  /** 采样率；旧布局无法解析时为 null */
+  /** 采样率；导入音色无法解析时为 null */
   sr: string | null
-  /** 旧布局版本目录（`v2_40k`），不属于批次，仅用于兼容展示 */
-  legacy: boolean
+  /** 外部导入音色的版本目录（`v2_40k`），不属于批次 */
+  imported: boolean
   /** 训练完成时的最终 epoch；未训练或未完成时为 null */
   epoch: number | null
   /** 数据集指纹；清单缺失时为 null */

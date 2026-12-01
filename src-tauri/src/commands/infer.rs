@@ -2,9 +2,10 @@ use crate::cleanup;
 use crate::python::PythonExecutor;
 use crate::run_manifest;
 use crate::state::AppState;
+use crate::task_scheduler::TaskKind;
 use crate::utils;
 use crate::utils::kill_orphan_multiprocessing;
-use crate::workspace_layout::{OutputKind, WorkspaceLayout};
+use crate::workspace_layout::WorkspaceLayout;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -56,36 +57,8 @@ pub async fn convert_voice_streaming(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<ConvertResponse, String> {
-    // 互斥检查：禁止与训练/UVR 同时运行
-    {
-        let task = state.active_heavy_task.lock().await;
-        if let Some(ref running) = *task {
-            // 如果锁标记为 "train"，但实际训练进程已不存在，则自动清除僵尸锁
-            if running == "train" {
-                let alive = crate::process_killer::is_process_running("train.py");
-                if !alive {
-                    drop(task);
-                    let mut lock = state.active_heavy_task.lock().await;
-                    if lock.as_deref() == Some("train") {
-                        *lock = None;
-                    }
-                    eprintln!("[infer] 检测到训练进程已退出，自动清除任务锁");
-                } else {
-                    return Err(format!(
-                        "系统当前有任务正在运行: [{}]，请等待其完成后再进行声音转换。",
-                        running
-                    ));
-                }
-            } else {
-                return Err(format!(
-                    "系统当前有任务正在运行: [{}]，请等待其完成后再进行声音转换。",
-                    running
-                ));
-            }
-        }
-    }
-    // 设置任务令牌
-    *state.active_heavy_task.lock().await = Some("infer".to_string());
+    // 抢占加速器槽位（含训练僵尸锁自愈、直播互斥）
+    let slot = state.tasks.acquire(TaskKind::Infer).await?;
 
     let result = do_convert_voice_streaming(
         request,
@@ -97,17 +70,11 @@ pub async fn convert_voice_streaming(
     )
     .await;
 
-    // 无论成功失败，都清除令牌
-    {
-        let pid = state.infer_pid.lock().await.take();
-        if let Some(pid) = pid {
-            crate::process_killer::kill_pid(pid);
-        }
-        let mut lock = state.active_heavy_task.lock().await;
-        if lock.as_deref() == Some("infer") {
-            *lock = None;
-        }
+    // 无论成功失败：杀掉残留进程并归还槽位
+    if let Some(pid) = state.infer_pid.lock().await.take() {
+        crate::process_killer::kill_pid(pid);
     }
+    slot.release().await;
 
     result
 }
@@ -118,10 +85,7 @@ pub async fn cancel_infer(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(pid) = pid {
         crate::process_killer::kill_pid(pid);
     }
-    let mut lock = state.active_heavy_task.lock().await;
-    if lock.as_deref() == Some("infer") {
-        *lock = None;
-    }
+    state.tasks.release_kind(TaskKind::Infer).await;
     Ok(())
 }
 
@@ -154,7 +118,7 @@ pub(crate) async fn do_convert_voice_streaming(
     let data_dir = state.data_dir.clone();
 
     let workspace_root = state.workspace_root.read().await;
-    let experiments_root = WorkspaceLayout::detect(&*workspace_root).assets_root();
+    let experiments_root = WorkspaceLayout::new(&*workspace_root).assets_root();
     
 
     // 歌名取输入文件名，但要先剥掉分离产物自带的角色前缀（`vocal_枪火` → `枪火`）：
@@ -198,7 +162,7 @@ pub(crate) async fn do_convert_voice_streaming(
         model_identity(&request.model_name, &experiment_root2.join(model_file2));
     let hhmm = Local::now().format("%H%M").to_string();
 
-    let output_dir = WorkspaceLayout::detect(&*workspace_root).output_dir(OutputKind::Vocal);
+    let output_dir = WorkspaceLayout::new(&*workspace_root).draft_dir();
     std::fs::create_dir_all(&output_dir).map_err(|e| format!("创建输出目录失败: {}", e))?;
     let output_path = unique_output_path(
         &output_dir,
@@ -222,11 +186,10 @@ except ImportError:
 
 # Fix OpenMP threading conflicts on macOS - MUST be set before any library imports
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
+# 线程数由 Rust 侧按实时资源统一下发（common_env）；这里只兜底直接跑脚本的场景
+_threads = os.environ.get("VOXRIL_NATIVE_THREADS", "2")
+for _k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_k, _threads)
 
 import warnings
 warnings.filterwarnings('ignore')
@@ -256,16 +219,21 @@ def emit_progress(msg, current=0, total=0):
 
 emit_progress("检查系统资源...")
 
-# --- 内存安全检查 (无 psutil 依赖，直接读 vm_stat) ---
-import subprocess as _sp, re as _re
-try:
-    _vm_out = _sp.run(['/usr/bin/vm_stat'], capture_output=True, text=True, timeout=3).stdout
-    _free    = int(_re.search(r'Pages free:\s+(\d+)',     _vm_out).group(1))
-    _inact   = int(_re.search(r'Pages inactive:\s+(\d+)', _vm_out).group(1))
-    _purg    = int(_re.search(r'Pages purgeable:\s+(\d+)', _vm_out).group(1))
-    _avail_mb = (_free + _inact + _purg) * 16384 // 1024 // 1024
-except Exception:
-    _avail_mb = 9999  # vm_stat 失败时跳过检查
+# --- 内存安全检查 ---
+# 可用内存优先取 Rust 侧的实时探测值（跨平台，且页大小按机器实际取值）；
+# 只有绕过 Tauri 直接运行脚本、拿不到注入变量时，才回落到 vm_stat。
+_avail_mb = int(os.environ.get("VOXRIL_AVAIL_MEM_MB") or 0)
+if _avail_mb <= 0:
+    try:
+        import subprocess as _sp, re as _re
+        _vm_out = _sp.run(['/usr/bin/vm_stat'], capture_output=True, text=True, timeout=3).stdout
+        _page = int(_re.search(r'page size of (\d+) bytes', _vm_out).group(1))
+        def _pages(_label):
+            _m = _re.search(_label + r':\s+(\d+)', _vm_out)
+            return int(_m.group(1)) if _m else 0
+        _avail_mb = (_pages('Pages free') + _pages('Pages inactive') + _pages('Pages purgeable')) * _page // 1024 // 1024
+    except Exception:
+        _avail_mb = 9999  # 探测失败时跳过检查
 
 if _avail_mb < 800:
     sys.stdout.write(json.dumps({{
@@ -286,7 +254,7 @@ logging.getLogger('numba').setLevel(logging.WARNING)
 
 try:
     import faiss
-    faiss.omp_set_num_threads(2)
+    faiss.omp_set_num_threads(max(1, int(_threads)))
 except Exception:
     pass
 
@@ -487,7 +455,7 @@ sys.stdout.flush()
 /// 解析优先级：
 ///   1. 路径段本身就是合法批次号（`<voice>/<run_id>`）；
 ///   2. 归档权重文件名 `<voice>-<run_id>-e<epoch>.pth`；
-///   3. 旧布局未归档批次：回落到 `model.pth` 的修改时间。
+///   3. 未归档的导入音色：回落到 `model.pth` 的修改时间。
 fn model_identity(model_name: &str, model_path: &std::path::Path) -> (String, String) {
     let segments: Vec<&str> = model_name
         .trim_matches('/')
@@ -615,7 +583,7 @@ pub(crate) async fn do_merge_audio(
     let stem = mix_stem(vocal_stem, &hhmm);
 
     let workspace = state.workspace_root.read().await;
-    let mixed_dir = WorkspaceLayout::detect(&*workspace).output_dir(OutputKind::Mixed);
+    let mixed_dir = WorkspaceLayout::new(&*workspace).draft_dir();
     std::fs::create_dir_all(&mixed_dir).map_err(|e| format!("创建混音输出目录失败: {}", e))?;
     let output_path = unique_output_path(&mixed_dir, &stem, "wav");
 
@@ -734,8 +702,8 @@ fn find_sidecar_ffmpeg(project_root: &std::path::Path) -> std::path::PathBuf {
 
 #[tauri::command]
 pub async fn delete_model(model_name: String, state: State<'_, AppState>) -> Result<bool, String> {
-    // 训练/UVR/推理期间禁止删除整个声音
-    if let Some(task) = state.active_heavy_task.lock().await.clone() {
+    // 任何重任务（包括可与训练并行的 CPU 阶段、直播）进行中都禁止删除整个声音
+    if let Some(task) = state.tasks.busy_label().await {
         return Err(format!(
             "系统当前有任务正在运行：[{}]，请等待完成后再删除。",
             task
@@ -755,16 +723,11 @@ pub async fn delete_model(model_name: String, state: State<'_, AppState>) -> Res
 
     let layout = {
         let workspace_root = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace_root)
+        WorkspaceLayout::new(&*workspace_root)
     };
 
-    // 资产目录（权重/批次清单）与工作位都要清；v1 下两者同路径，去重后只动一次
-    let mut targets = vec![
-        layout.voice_assets_dir(&voice),
-        layout.runs_root().join(&voice),
-    ];
-    targets.sort();
-    targets.dedup();
+    // 资产目录（权重/批次清单）与批次工作位都要清
+    let targets = [layout.voice_assets_dir(&voice), layout.runs_root().join(&voice)];
     let mut moved = false;
     for target in targets {
         if target.exists() {
@@ -813,15 +776,9 @@ pub async fn delete_output(
 
     let layout = {
         let workspace_root = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace_root)
+        WorkspaceLayout::new(&*workspace_root)
     };
-    let mut allowed = vec![
-        layout.output_dir(OutputKind::Vocal),
-        layout.output_dir(OutputKind::Mixed),
-        layout.final_output_dir(),
-    ];
-    allowed.sort();
-    allowed.dedup();
+    let allowed = [layout.draft_dir(), layout.final_output_dir()];
     if !allowed.iter().any(|dir| src.starts_with(dir)) {
         return Err(format!("只能删除输出目录下的成品：{}", path));
     }
@@ -973,7 +930,7 @@ pub async fn delete_base_model(model_id: String, state: State<'_, AppState>) -> 
             let filename = match model_id.as_str() {
                 "inst_main" => "UVR_MDXNET_Main.onnx",
                 "bs_roformer" => "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
-                "karaoke" => "UVR-MDX-NET-KARA_2.onnx",
+                "karaoke" => "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
                 "voc_ft" => "UVR-MDX-NET-Voc_FT.onnx",
                 "kim_vocal" => "Kim_Vocal_2.onnx",
                 _ => "",
@@ -996,7 +953,7 @@ pub async fn get_model_storage_paths(state: State<'_, AppState>) -> Result<Vec<S
     let data_dir = state.data_dir.to_string_lossy().to_string();
     let assets_root = {
         let workspace_root = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace_root).assets_root()
+        WorkspaceLayout::new(&*workspace_root).assets_root()
     };
     Ok(vec![
         format!("项目依赖模型: {}/assets/", data_dir),
@@ -1012,9 +969,9 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<String>, Stri
 /// 扫描工作区模型资产，返回可推理的模型标识（`<voice>/weights/x.pth` 等）。
 pub(crate) async fn collect_models(state: &AppState) -> Result<Vec<String>, String> {
     let workspace_root = state.workspace_root.read().await;
-    let layout = WorkspaceLayout::detect(&*workspace_root);
+    let layout = WorkspaceLayout::new(&*workspace_root);
     let exp_root = layout.assets_root();
-    // 旧布局只把 v*_(32|40|48)k 当版本目录，避免把 _backup_* 之类误判为模型
+    // 只把 v*_(32|40|48)k 当版本目录，避免把 `_backup_*` 之类误判为模型
     let version_re = regex::Regex::new(r"^v\d+_(32|40|48)k$").map_err(|e| e.to_string())?;
     let mut models = Vec::new();
 
@@ -1039,7 +996,7 @@ pub(crate) async fn collect_models(state: &AppState) -> Result<Vec<String>, Stri
             }
         }
 
-        // 旧布局工作位：<voice>/<version>/model.pth 与 checkpoints/*.pth
+        // 未归档的导入音色：<voice>/<version>/model.pth 与 checkpoints/*.pth
         if let Ok(mut ver_entries) = tokio::fs::read_dir(&name_dir).await {
             while let Ok(Some(ver_entry)) = ver_entries.next_entry().await {
                 if !ver_entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false) {
@@ -1077,7 +1034,7 @@ pub(crate) async fn collect_models(state: &AppState) -> Result<Vec<String>, Stri
 
 /// 找到与模型配套的索引文件。
 /// 归档权重与其索引同前缀（`<voice>-<run_id>-e<epoch>.{pth,index}`），优先直接命中；
-/// 旧布局回落到 `checkpoints/` 或模型所在目录下的 `added_*.index`。
+/// 未归档的导入音色回落到 `checkpoints/` 或模型所在目录下的 `added_*.index`。
 fn find_experiment_index(model_path: &std::path::Path) -> Option<std::path::PathBuf> {
     if let Some(stem) = model_path.file_stem() {
         let sibling = model_path.with_file_name(format!("{}.index", stem.to_string_lossy()));

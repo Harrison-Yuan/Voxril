@@ -95,7 +95,7 @@ Scroll down on the same page and expand **合成作品 (Merge)** → click **合
 
 </details>
 
-> **Where are my files?** Everything lives in the workspace folder you pick in **设置 (Settings)**. Older workspaces use flat folders (`separated/`, `converted/`, `mixed/`, `experiments/`); **设置 → 工作区布局** can migrate them to the newer four-layer layout (`inputs/`, `work/`, `outputs/`, `models/`).
+> **Where are my files?** The workspace is the `workspace/` folder inside the data folder you confirm — same place as the Python environment and base models. It uses one four-layer layout: `inputs/` (source audio) · `work/` (intermediate results) · `outputs/draft` + `outputs/final` · `models/` (voice assets). Moving the data folder moves the workspace with it (restart required).
 
 ---
 
@@ -113,8 +113,7 @@ Scroll down on the same page and expand **合成作品 (Merge)** → click **合
 
 3. On first launch Voxril asks you to **confirm the data folder** that holds the Python environment and base models (~5 GB). The default is `<install folder>\data` on Windows (so installing on `D:` keeps everything on `D:`) and `~/Library/Application Support/com.rvc.webui` on macOS; the dialog shows the free space on that drive — move it elsewhere if `C:` is tight. Upgrading from an older version keeps the existing folder and never re-downloads.
 4. Everything else sets itself up — it creates the bundled Python environment and downloads the models (~1 GB). Progress is shown in the app; **don't quit while it's running**. If downloads stall (common on networks where `huggingface.co` or PyPI is slow), open **设置 (Settings) → 模型与依赖下载源**: pick **国内镜像** for models and **清华镜像** for Python packages. Interrupted model downloads resume from the breakpoint when you retry.
-5. In **设置 (Settings)** pick a folder for your workspace (e.g. a new "Covers" folder on your Desktop), then restart the app.
-6. Open **模型管理 (Models)** — every row should be a green **已就绪**. Anything red needs a click on **下载**.
+5. Open **模型管理 (Models)** — every row should be a green **已就绪**. Anything red needs a click on **下载**. The workspace lives in `workspace/` under your data folder; **设置 (Settings)** has a button to open it.
 
 **Before you start you need:** an Apple Silicon Mac (M1–M4) on macOS 14+, 8 GB of RAM (16 GB recommended), at least 6 GB of free disk (20 GB if you plan to train your own voice), and internet for that first setup. Python is bundled — you don't need to install it. See **Hardware requirements & platform support** below for the full list.
 
@@ -236,7 +235,7 @@ Output: the output library — `<song>_<voice>_<run>_key<n>_<HHMM>.wav` (old lay
 |---|---|---|
 | 新的人声音频 | The converted vocal | Auto-filled |
 | 伴奏音频 | The instrumental from step 1 | Auto-detected; use **快速** to pick it manually |
-| 输出文件夹 | Where the cover is written | `<workspace>/outputs/draft` (old layout `mixed/`) |
+| 输出文件夹 | Where the cover is written | `<workspace>/outputs/draft` |
 | 人声音量 (dB) | Vocal level against the music | 6 dB |
 
 Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper into `outputs/final/`.
@@ -316,7 +315,7 @@ song ──▶ vocal separation ─┬─▶ vocals ──▶ HuBERT + F0 ──
 | Rust core | Tauri 2 commands | file/workspace handling, audio decoding, merge & export, SQLite history, process control |
 | Python engine | PyTorch MPS + ONNX Runtime | RVC v2 inference, training pipeline, vocal separation (`audio-separator`) |
 
-**Workspace layout:** the older flat layout keeps `experiments/<name>/v2_<sr>/` (training data, `G_*.pth`, `added_*.index`), `separated/` (vocals + instrumental), `converted/` and `mixed/`. **设置 → 工作区布局** migrates to the four-layer layout: `inputs/` (raw + training audio) · `work/` (datasets, runs, cache, cover jobs) · `outputs/draft` + `outputs/final` · `models/<voice>/weights`.
+**Workspace layout:** the workspace is the `workspace/` folder inside your data folder, and there is only one layout: `inputs/` (raw + training audio) · `work/` (datasets, runs, cache, cover jobs) · `outputs/draft` + `outputs/final` · `models/<voice>/weights`.
 
 </details>
 
@@ -364,7 +363,6 @@ The `/live` page (mic → RVC → retune → accompaniment, plus the floating ly
 - The macOS DMG is **unsigned and not notarized**, so Gatekeeper warns on first open
 - Base models are **not committed to git** (size / licensing); they download on first launch
 - First-run setup needs network access to install Python packages and download models (no system Python needed)
-- New workspaces still start in the flat layout; the four-layer layout is opt-in via **设置 → 工作区布局**
 - **Live singing is experimental** and not recommended for production use
 
 ---

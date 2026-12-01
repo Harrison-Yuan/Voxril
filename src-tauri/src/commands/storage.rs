@@ -7,7 +7,7 @@
 use crate::cleanup;
 use crate::run_manifest;
 use crate::state::AppState;
-use crate::workspace_layout::{bytes_of, OutputKind, WorkspaceLayout};
+use crate::workspace_layout::{bytes_of, WorkspaceLayout};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -90,13 +90,7 @@ fn orphan_stft_bytes(layout: &WorkspaceLayout) -> u64 {
     const AUDIO_EXTS: [&str; 5] = ["wav", "mp3", "flac", "m4a", "ogg"];
     const SUFFIX: &str = ".stft.npy";
 
-    let mut roots = vec![
-        layout.output_dir(OutputKind::Vocal),
-        layout.output_dir(OutputKind::Mixed),
-        layout.final_output_dir(),
-    ];
-    roots.sort();
-    roots.dedup();
+    let roots = [layout.draft_dir(), layout.final_output_dir()];
 
     let mut total = 0u64;
     for root in roots {
@@ -135,7 +129,7 @@ fn assets_bytes(layout: &WorkspaceLayout) -> u64 {
 }
 
 fn build_report(root: &Path) -> StorageReport {
-    let layout = WorkspaceLayout::detect(root);
+    let layout = WorkspaceLayout::new(root);
     let (r1, r1p, r2) = work_dir_zones(&layout);
     let stale_stft = orphan_stft_bytes(&layout);
 
@@ -187,7 +181,7 @@ fn build_report(root: &Path) -> StorageReport {
 
 /// 对所有批次执行 R1 回收；返回释放量与受影响批次数，数据库记账由调用方完成。
 fn reclaim_all_locked(root: &Path) -> (u64, u32, Vec<String>) {
-    let layout = WorkspaceLayout::detect(root);
+    let layout = WorkspaceLayout::new(root);
     let now = run_manifest::now_ts();
     let mut freed_total = 0u64;
     let mut batches = 0u32;
@@ -235,7 +229,7 @@ pub async fn get_storage_report(state: State<'_, AppState>) -> Result<StorageRep
 
 #[tauri::command]
 pub async fn reclaim_all_runs(state: State<'_, AppState>) -> Result<ReclaimAllResponse, String> {
-    if let Some(task) = state.active_heavy_task.lock().await.clone() {
+    if let Some(task) = state.tasks.busy_label().await {
         return Err(format!(
             "系统当前有任务正在运行：[{}]，请等待完成后再回收",
             task

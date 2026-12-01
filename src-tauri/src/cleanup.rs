@@ -10,13 +10,32 @@
 //!   - 不删除正在训练中的实验目录
 //!   - 不删除 .venv / venv / node_modules（重装太慢）
 
-use crate::workspace_layout::{bytes_of, is_safe_component, OutputKind, WorkspaceLayout};
+use crate::workspace_layout::{bytes_of, is_safe_component, WorkspaceLayout};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 
 /// `.trash` 条目保留天数，过期后由启动清理删除。
 const TRASH_RETENTION_DAYS: u64 = 7;
+
+/// 扫描项目树时跳过整棵子树：构建产物、依赖、版本库、内置运行时。
+///
+/// 内置运行时 `src-tauri/bin` 是随包分发的只读资源，Python 会在其中生成
+/// `__pycache__`；删它会写进 `tauri dev` 的文件监听范围，触发
+/// 「重建 → 重启 → 再清理」的死循环。另外 target/ 与 node_modules/ 体量巨大，
+/// 每次启动都遍历一遍纯属浪费。
+fn skip_during_scan(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if matches!(name, "target" | "node_modules" | ".git") {
+        return true;
+    }
+    name == "bin"
+        && path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|p| p.to_str())
+            == Some("src-tauri")
+}
 
 /// 启动时自动执行的安全清理
 pub fn run_cleanup(project_root: &Path, workspace_root: &Path) {
@@ -69,6 +88,7 @@ fn cleanup_pycache(root: &Path) -> usize {
     for entry in WalkDir::new(root)
         .follow_links(true)
         .into_iter()
+        .filter_entry(|e| !skip_during_scan(e.path()))
         .filter_map(|e| e.ok())
     {
         if entry.file_type().is_dir()
@@ -91,6 +111,7 @@ fn cleanup_ds_store(root: &Path) -> usize {
     for entry in WalkDir::new(root)
         .follow_links(true)
         .into_iter()
+        .filter_entry(|e| !skip_during_scan(e.path()))
         .filter_map(|e| e.ok())
     {
         if entry.file_type().is_file()
@@ -126,6 +147,7 @@ fn cleanup_py_egg_info(root: &Path) -> usize {
     for entry in WalkDir::new(root)
         .follow_links(true)
         .into_iter()
+        .filter_entry(|e| !skip_during_scan(e.path()))
         .filter_map(|e| e.ok())
     {
         if !entry.file_type().is_dir() {
@@ -146,7 +168,7 @@ fn cleanup_py_egg_info(root: &Path) -> usize {
 
 /// 删除 7 天前的轮转日志备份 (*.1.log, *.2.log 等)
 fn cleanup_rotated_logs(workspace_root: &Path) -> usize {
-    let exp_root = crate::workspace_layout::WorkspaceLayout::detect(workspace_root).runs_root();
+    let exp_root = crate::workspace_layout::WorkspaceLayout::new(workspace_root).runs_root();
     if !exp_root.exists() {
         return 0;
     }
@@ -196,7 +218,7 @@ fn cleanup_rotated_logs(workspace_root: &Path) -> usize {
 ///
 /// 中间产物只服务于当次生成，成品已落在 outputs；保留一周便于用户回听人声/伴奏。
 fn cleanup_expired_cover_jobs(workspace_root: &Path) -> usize {
-    let jobs_root = crate::workspace_layout::WorkspaceLayout::detect(workspace_root).cover_jobs_root();
+    let jobs_root = crate::workspace_layout::WorkspaceLayout::new(workspace_root).cover_jobs_root();
     if !jobs_root.exists() {
         return 0;
     }
@@ -233,7 +255,7 @@ fn cleanup_expired_cover_jobs(workspace_root: &Path) -> usize {
 
 /// 删除孤立的 .f0.json（对应的音频文件已不存在）
 fn cleanup_orphaned_f0_profiles(workspace_root: &Path) -> usize {
-    let vocal_dir = crate::workspace_layout::WorkspaceLayout::detect(workspace_root)
+    let vocal_dir = crate::workspace_layout::WorkspaceLayout::new(workspace_root)
         .datasets_root()
         .join("vocals");
     if !vocal_dir.exists() {
@@ -282,7 +304,7 @@ fn cleanup_orphaned_f0_profiles(workspace_root: &Path) -> usize {
 /// 从 .meta.txt 推导 index 路径时必须去掉 .index.meta.txt 后缀，
 /// 用 with_extension("") 会只去掉最后一个 .txt，得到错误的 xxx.index.meta。
 fn cleanup_stale_ivf_cache(workspace_root: &Path) -> usize {
-    let exp_root = crate::workspace_layout::WorkspaceLayout::detect(workspace_root).assets_root();
+    let exp_root = crate::workspace_layout::WorkspaceLayout::new(workspace_root).assets_root();
     if !exp_root.exists() {
         return 0;
     }
@@ -428,7 +450,7 @@ fn trash_entry_time(path: &Path) -> Option<SystemTime> {
 
 /// 删除 `.trash` 下超过保留期的条目，并移除已空的批次分组目录。
 fn cleanup_expired_trash(workspace_root: &Path) -> usize {
-    let trash = WorkspaceLayout::detect(workspace_root).trash_dir();
+    let trash = WorkspaceLayout::new(workspace_root).trash_dir();
     let Ok(groups) = std::fs::read_dir(&trash) else {
         return 0;
     };
@@ -476,14 +498,8 @@ fn cleanup_expired_trash(workspace_root: &Path) -> usize {
 
 /// 删除没有宿主音频的 `.stft.npy`（直播相位模板缓存，宿主被删后即成孤儿）。
 fn cleanup_orphaned_stft_cache(workspace_root: &Path) -> usize {
-    let layout = WorkspaceLayout::detect(workspace_root);
-    let mut roots = vec![
-        layout.output_dir(OutputKind::Vocal),
-        layout.output_dir(OutputKind::Mixed),
-        layout.final_output_dir(),
-    ];
-    roots.sort();
-    roots.dedup();
+    let layout = WorkspaceLayout::new(workspace_root);
+    let roots = [layout.draft_dir(), layout.final_output_dir()];
 
     const AUDIO_EXTS: [&str; 5] = ["wav", "mp3", "flac", "m4a", "ogg"];
     const SUFFIX: &str = ".stft.npy";

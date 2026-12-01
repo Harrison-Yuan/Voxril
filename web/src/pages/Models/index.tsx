@@ -40,7 +40,7 @@ interface VoiceModelInfo {
   batches: string[]
   /** 归档权重中的最大 epoch */
   latestEpoch: number | null
-  /** 是否存在旧布局（未归档）模型 */
+  /** 是否存在未归档（导入）模型 */
   hasLegacy: boolean
 }
 
@@ -176,11 +176,11 @@ export default function ModelsPage() {
     }
   }
 
-  /** 声音 → 去重后的批次（最新在前；旧布局版本目录不算批次）。 */
+  /** 声音 → 去重后的批次（最新在前；导入音色的版本目录不算批次）。 */
   const batchesByVoice = useMemo(() => {
     const map = new Map<string, ExperimentSummary[]>()
     for (const run of experiments) {
-      if (run.legacy) continue
+      if (run.imported) continue
       const arr = map.get(run.voice) ?? []
       arr.push(run)
       map.set(run.voice, arr)

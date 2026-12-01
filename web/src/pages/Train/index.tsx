@@ -55,8 +55,8 @@ export default function TrainV2Page() {
   const checkpointPath = trainStore.getCheckpointPath(experimentKey)
 
   const [experiments, setExperiments] = useState<ExperimentSummary[]>([])
-  /** 该声音下的批次，最新在前；旧布局目录（`v2_40k`）不属于批次。 */
-  const voiceBatches = useMemo(() => experiments.filter((item) => item.voice === experimentKey && !item.legacy).reverse(), [experiments, experimentKey])
+  /** 该声音下的批次，最新在前；导入音色的版本目录（`v2_40k`）不属于批次。 */
+  const voiceBatches = useMemo(() => experiments.filter((item) => item.voice === experimentKey && !item.imported).reverse(), [experiments, experimentKey])
   /** 实验下拉的可选声音名（去重排序）。切到哪个批次由批次列表决定。 */
   const experimentOptions = useMemo(() => Array.from(new Set(experiments.map((item) => item.voice))).sort(), [experiments])
   /** 当前批次的分阶段体积；未绑定批次时为 null。 */
@@ -177,7 +177,7 @@ export default function TrainV2Page() {
       const manifest = await trainApi.getRunManifest(workExpDir)
       if (cancelled) return
       if (!manifest) {
-        // 尚未建批或仍是旧布局：保留工作流中已有的进度，不做覆盖
+        // 尚未建批或仍是导入音色目录：保留工作流中已有的进度，不做覆盖
         setUsage(null)
         return
       }

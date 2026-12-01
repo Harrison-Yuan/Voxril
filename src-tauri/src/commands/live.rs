@@ -1,6 +1,6 @@
 use crate::audio_engine::{self, LiveSingingConfig};
 use crate::state::{AppState, LivePhase};
-use crate::workspace_layout::{OutputKind, WorkspaceLayout};
+use crate::workspace_layout::WorkspaceLayout;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::{Emitter, State};
@@ -42,7 +42,7 @@ fn extract_song_name(filename: &str) -> &str {
 #[tauri::command]
 pub async fn list_separated_songs(state: State<'_, AppState>) -> Result<Vec<SeparatedSong>, String> {
     let workspace = state.workspace_root.read().await;
-    let datasets_dir = WorkspaceLayout::detect(&*workspace).datasets_root();
+    let datasets_dir = WorkspaceLayout::new(&*workspace).datasets_root();
     let ins_dir = datasets_dir.join("instrumental");
     let vocal_dir = datasets_dir.join("vocals");
 
@@ -102,7 +102,7 @@ pub async fn list_separated_songs(state: State<'_, AppState>) -> Result<Vec<Sepa
             // 查找已转换的人声（converted/ 目录）
             // 转换输出格式: {歌名}_{音色}_{批次}_key{转调}_{时分}.wav，歌名已去掉 vocal_ 前缀，
             // 因此文件名一定包含 {歌名} 子串
-            let converted_dir = WorkspaceLayout::detect(&*workspace).output_dir(OutputKind::Vocal);
+            let converted_dir = WorkspaceLayout::new(&*workspace).draft_dir();
             let converted_path = if let Ok(entries) = std::fs::read_dir(&converted_dir) {
                 // 对每个 wav 文件检查 stem 是否包含歌名
                 // 不依赖 regex，直接 contains 匹配更可靠
@@ -169,6 +169,14 @@ pub async fn start_live_singing(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     eprintln!("[RUST] start_live_singing 命令被调用");
+
+    // 直播是硬实时链路（100ms 级 hop 预算 + 最高线程 QoS）：训练/分离/索引跑着时
+    // 开直播必然卡顿，所以要求加速器与 CPU 槽都空闲。
+    // 守卫本身不占槽（直播的占用状态由 live_singing_phase 表示），仅做这次检查。
+    let _live_guard = state
+        .tasks
+        .acquire(crate::task_scheduler::TaskKind::Live)
+        .await?;
 
     // 状态机仲裁：仅 Idle 可启动，避免两个引擎实例同时操作 CoreAudio
     {
@@ -599,7 +607,7 @@ pub async fn list_live_models(state: State<'_, AppState>) -> Result<Vec<ModelEnt
     let data_dir = state.data_dir.clone();
     let workspace_root = state.workspace_root.read().await;
 
-    let exp_root = WorkspaceLayout::detect(&*workspace_root).assets_root();
+    let exp_root = WorkspaceLayout::new(&*workspace_root).assets_root();
 
     // 1. 扫描 ContentVec / HuBERT 特征模型 (.onnx)
     for dir in &[data_dir.join("assets/hubert")] {
@@ -738,6 +746,12 @@ pub async fn export_pth_to_onnx(
     output_path: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    // 导出要完整跑一次前向图，属于 CPU/IO 档：与训练可并行，但不与预处理等阶段叠加
+    let _slot = state
+        .tasks
+        .acquire(crate::task_scheduler::TaskKind::OnnxExport)
+        .await?;
+
     if !Path::new(&source_path).exists() {
         return Err(format!("模型文件不存在: {}", source_path));
     }

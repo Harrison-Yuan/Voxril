@@ -1,5 +1,6 @@
 use crate::python::PythonExecutor;
 use crate::state::AppState;
+use crate::task_scheduler::TaskKind;
 use crate::workspace_layout::WorkspaceLayout;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
@@ -25,7 +26,7 @@ async fn resolve_output_dirs(request: &SeparateRequest, state: &AppState) -> (St
         Some(s) if !s.is_empty() => PathBuf::from(s),
         _ => {
             let workspace_root = state.workspace_root.read().await;
-            WorkspaceLayout::detect(&*workspace_root).datasets_root()
+            WorkspaceLayout::new(&*workspace_root).datasets_root()
         }
     };
     (
@@ -49,6 +50,10 @@ pub async fn separate_vocals(
     request: SeparateRequest,
     state: State<'_, AppState>,
 ) -> Result<SeparateResponse, String> {
+    // 与流式版本共用同一个加速器槽位。这条非流式路径同样会跑整文件分离，
+    // 历史上它完全没有互斥检查——前端现在没调用，不代表不该挡住。
+    let _slot = state.tasks.acquire(TaskKind::Uvr).await?;
+
     let executor = PythonExecutor::new(state.project_root.clone(), state.data_dir.clone());
     let (vocal_dir, instrumental_dir) = resolve_output_dirs(&request, &state).await;
 
@@ -134,36 +139,8 @@ pub async fn separate_vocals_streaming(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<SeparateResponse, String> {
-    // 互斥检查：禁止与训练/推理同时运行
-    {
-        let task = state.active_heavy_task.lock().await;
-        if let Some(ref running) = *task {
-            // 如果锁标记为 "train"，但实际训练进程已不存在，则自动清除僵尸锁
-            if running == "train" {
-                let alive = crate::process_killer::is_process_running("train.py");
-                if !alive {
-                    drop(task);
-                    let mut lock = state.active_heavy_task.lock().await;
-                    if lock.as_deref() == Some("train") {
-                        *lock = None;
-                    }
-                    eprintln!("[uvr] 检测到训练进程已退出，自动清除任务锁");
-                } else {
-                    return Err(format!(
-                        "系统当前有任务正在运行: [{}]，请等待其完成后再进行歌声分离。",
-                        running
-                    ));
-                }
-            } else {
-                return Err(format!(
-                    "系统当前有任务正在运行: [{}]，请等待其完成后再进行歌声分离。",
-                    running
-                ));
-            }
-        }
-    }
-    // 设置任务令牌
-    *state.active_heavy_task.lock().await = Some("uvr".to_string());
+    // 抢占加速器槽位：与训练/转换互斥，但可以与 CPU 阶段（预处理、索引）并行
+    let slot = state.tasks.acquire(TaskKind::Uvr).await?;
 
     let result = do_separate_vocals_streaming(
         request,
@@ -175,17 +152,11 @@ pub async fn separate_vocals_streaming(
     )
     .await;
 
-    // 无论成功失败，都清除令牌
-    {
-        let pid = state.uvr_pid.lock().await.take();
-        if let Some(pid) = pid {
-            crate::process_killer::kill_pid(pid);
-        }
-        let mut lock = state.active_heavy_task.lock().await;
-        if lock.as_deref() == Some("uvr") {
-            *lock = None;
-        }
+    // 无论成功失败：杀掉残留进程并归还槽位
+    if let Some(pid) = state.uvr_pid.lock().await.take() {
+        crate::process_killer::kill_pid(pid);
     }
+    slot.release().await;
 
     result
 }
@@ -196,10 +167,7 @@ pub async fn cancel_uvr(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(pid) = pid {
         crate::process_killer::kill_pid(pid);
     }
-    let mut lock = state.active_heavy_task.lock().await;
-    if lock.as_deref() == Some("uvr") {
-        *lock = None;
-    }
+    state.tasks.release_kind(TaskKind::Uvr).await;
     Ok(())
 }
 
@@ -259,7 +227,11 @@ except ImportError:
     sys.stdout.flush()
 
 import torch
-torch.set_num_threads(2)
+# 线程数按机器实时资源下发（此前固定 2，小机器抢核、大机器跑不满）
+_nt = max(1, int(os.environ.get("VOXRIL_NATIVE_THREADS", "2")))
+torch.set_num_threads(_nt)
+sys.stdout.write("[UVR_PROGRESS] 资源自适应：线程 {{_nt}}，可用内存 {{os.environ.get('VOXRIL_AVAIL_MEM_MB', '未知')}}MB\n")
+sys.stdout.flush()
 
 from infer.modules.vocal_sep_mps import separate, separate_batch
 

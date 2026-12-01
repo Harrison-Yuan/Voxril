@@ -140,16 +140,4 @@ export const workspaceApi = {
     const result = await invoke<{ workspace: string }>('get_workspace')
     return result.workspace
   },
-
-  async select(): Promise<string | null> {
-    const result = await invoke<string | null>('select_workspace')
-    return result
-  },
-
-  async set(workspace: string): Promise<{ workspace: string }> {
-    const result = await invoke<{ workspace: string }>('set_workspace', {
-      workspace,
-    })
-    return result
-  },
 }

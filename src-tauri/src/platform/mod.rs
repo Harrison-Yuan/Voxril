@@ -221,26 +221,6 @@ pub fn tokio_python_command(python: &str, nice_level: i32) -> tokio::process::Co
     }
 }
 
-/// 判断进程是否存活（用于单实例锁的僵尸清理）
-pub fn process_alive(pid: u32) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        quiet_command("tasklist")
-            .args(["/FI", &format!("PID eq {}", pid), "/NH"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
-            .unwrap_or(false)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-}
-
 /// ffmpeg 候选路径（按优先级排列）
 pub fn ffmpeg_candidates(project_root: Option<&Path>) -> Vec<PathBuf> {
     let name = ffmpeg_filename();

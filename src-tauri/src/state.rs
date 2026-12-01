@@ -1,5 +1,6 @@
 use crate::database::Database;
 use crate::model_download::ModelDownloader;
+use crate::task_scheduler::TaskScheduler;
 use anyhow::Result;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,6 +18,9 @@ pub enum LivePhase {
     Stopping,
 }
 
+/// 工作区目录名：固定位于数据目录之下，与 Python 环境、基础模型共用同一个总文件夹。
+const WORKSPACE_DIR_NAME: &str = "workspace";
+
 pub struct AppState {
     pub db: Database,
     pub workspace_root: RwLock<PathBuf>,
@@ -30,9 +34,9 @@ pub struct AppState {
     pub model_downloader: Arc<ModelDownloader>,
     /// 训练进程 PID
     pub train_pid: Mutex<Option<u32>>,
-    /// 全局重任务互斥令牌：同一时刻只允许运行一个 GPU 密集型任务
-    /// 取值: Some("train") | Some("uvr") | Some("infer") | None
-    pub active_heavy_task: Arc<Mutex<Option<String>>>,
+    /// 任务调度：按资源类别（加速器 / CPU 重活 / 实时直播）分配互斥槽位。
+    /// 原先是一个全局字符串令牌，既挡住了本可并行的 CPU 阶段，又漏掉了 10 个入口。
+    pub tasks: TaskScheduler,
     /// 直播 AI 唱歌引擎的生命周期阶段
     pub live_singing_phase: Arc<RwLock<LivePhase>>,
     pub live_singing_stop: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -140,65 +144,17 @@ impl AppState {
     pub async fn new() -> Result<Self> {
         let project_root = detect_project_root();
 
-        // Migrate old workspace config location to new one
-        let new_config = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".rvc-workspace-config.json");
-        let old_config = project_root.join(".workspace-config.json");
-
-        if !new_config.exists() && old_config.exists() {
-            if let Ok(content) = tokio::fs::read_to_string(&old_config).await {
-                let _ = tokio::fs::write(&new_config, &content).await;
-            }
-        }
-
-        let workspace_root = if new_config.exists() {
-            let content = tokio::fs::read_to_string(&new_config).await?;
-            let config: serde_json::Value = serde_json::from_str(&content)?;
-            let path = PathBuf::from(config["workspaceRoot"].as_str().unwrap_or(""));
-            if !path.as_os_str().is_empty() {
-                path
-            } else {
-                dirs::desktop_dir().unwrap_or_else(|| dirs::home_dir().unwrap()).join("RVC-Workspace")
-            }
-        } else {
-            let desktop = dirs::desktop_dir().unwrap_or_else(|| dirs::home_dir().unwrap());
-            desktop.join("RVC-Workspace")
-        };
-
+        // 数据目录（Python 环境、基础模型、运行配置）先解析；
+        // 工作区固定在它下面的 `workspace/`，装到哪就统一放到哪，不再单独配置。
+        let data_dir = crate::platform::resolve_data_dir();
+        let workspace_root = data_dir.join(WORKSPACE_DIR_NAME);
         tokio::fs::create_dir_all(&workspace_root).await?;
+        crate::workspace_layout::WorkspaceLayout::new(&workspace_root).ensure_skeleton()?;
 
-        // 数据库文件名收敛：旧版 workspace/rvc.db → state.db（单份状态文件）。
-        // 必须在打开连接之前完成，WAL 分片一并改名，避免旧库残留未提交事务。
-        let legacy_db = workspace_root.join("rvc.db");
-        let state_db = workspace_root.join("state.db");
-        if legacy_db.exists() && !state_db.exists() {
-            let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
-            for suffix in ["", "-wal", "-shm"] {
-                let src = PathBuf::from(format!("{}{}", legacy_db.display(), suffix));
-                if !src.exists() {
-                    continue;
-                }
-                let dst = PathBuf::from(format!("{}{}", state_db.display(), suffix));
-                match tokio::fs::rename(&src, &dst).await {
-                    Ok(()) => renamed.push((src, dst)),
-                    Err(e) => {
-                        eprintln!("[状态] 迁移数据库文件失败 {}: {}", src.display(), e);
-                        // 整体回滚，宁可继续用旧文件名，也不留下半套文件
-                        for (from, to) in renamed.iter().rev() {
-                            let _ = tokio::fs::rename(to, from).await;
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        let db_path = if state_db.exists() { state_db } else { legacy_db };
+        let db_path = workspace_root.join("state.db");
         let db = Database::new(&db_path).await?;
 
         // Find python
-        // 数据目录：Windows 上优先跟随安装目录（<安装目录>/data），见 platform::resolve_data_dir
-        let data_dir = crate::platform::resolve_data_dir();
         let venv_python = crate::platform::venv_python_rel();
         let python_cmd = if project_root.join(".venv").join(venv_python).exists() {
             project_root.join(".venv").join(venv_python)
@@ -248,6 +204,10 @@ impl AppState {
             || crate::platform::data_dir_has_payload(&data_dir);
         let (env_setup_gate, _) = tokio::sync::watch::channel(env_setup_ready);
 
+        // 调度器与直播阶段共享同一份状态，避免出现第二个真相源
+        let live_singing_phase = Arc::new(RwLock::new(LivePhase::Idle));
+        let tasks = TaskScheduler::new(live_singing_phase.clone());
+
         Ok(Self {
             db,
             workspace_root: RwLock::new(workspace_root),
@@ -258,8 +218,8 @@ impl AppState {
             uvr_pid: Mutex::new(None),
             model_downloader,
             train_pid: Mutex::new(None),
-            active_heavy_task: Arc::new(Mutex::new(None)),
-            live_singing_phase: Arc::new(RwLock::new(LivePhase::Idle)),
+            tasks,
+            live_singing_phase,
             live_singing_stop: Mutex::new(None),
             env_setup_gate,
         })

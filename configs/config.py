@@ -10,6 +10,15 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _env_int(name: str, default: int) -> int:
+    """读取宿主注入的正整数；缺失或非法时用默认值。"""
+    try:
+        value = int(os.environ.get(name, "") or 0)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
 version_config_list = [
     "v2/40k.json",
     "v2/48k.json",
@@ -236,6 +245,25 @@ class Config:
                     )
                 except:
                     pass
+        # 宿主（Tauri）会按机器实时可用内存下发分段长度：分段直接决定内存峰值与
+        # 接缝数量。小机器给 6~10 秒，大机器可以给到 30 秒以上。
+        # 拿不到这些变量时（直接命令行跑脚本）保持上面的内置分档。
+        x_pad = _env_int("VOXRIL_INFER_X_PAD", x_pad)
+        x_query = _env_int("VOXRIL_INFER_X_QUERY", x_query)
+        x_center = _env_int("VOXRIL_INFER_X_CENTER", x_center)
+        x_max = _env_int("VOXRIL_INFER_X_MAX", x_max)
+        # 分段长度必须容纳查询窗口，否则切段逻辑会退化
+        if x_max < x_center + 1:
+            x_max = x_center + 1
+        if x_query > x_center:
+            x_query = max(1, x_center // 2)
+        logger.info(
+            "chunk config: x_pad=%d x_query=%d x_center=%d x_max=%d",
+            x_pad,
+            x_query,
+            x_center,
+            x_max,
+        )
         logger.info(
             "Half-precision floating-point: %s, device: %s"
             % (self.is_half, self.device)

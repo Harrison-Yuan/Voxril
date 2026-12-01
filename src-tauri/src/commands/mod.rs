@@ -9,7 +9,6 @@ pub mod infer;
 pub mod uvr;
 pub mod cover;
 pub mod file;
-pub mod layout;
 pub mod storage;
 pub mod update;
 pub mod env;

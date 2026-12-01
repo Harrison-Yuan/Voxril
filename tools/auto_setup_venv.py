@@ -101,15 +101,32 @@ def venv_python_path(venv_path: Path) -> Path:
     return venv_path / "bin" / "python"
 
 
+def _deartifact(p: Path) -> Path:
+    """把 target/debug（或 target/release）下的内置运行时映射回仓库稳定路径。
+
+    构建每次重跑都会原地重写 target/ 下的运行时副本，指向它的 venv
+    在重写窗口内 exec 会被 macOS 以"签名无效"SIGKILL（表现为 exit code -1）。
+    稳定路径不存在（如打包版）时原样返回。
+    """
+    parts = p.parts
+    for i, seg in enumerate(parts[:-2]):
+        if seg == "target" and parts[i + 1] in ("debug", "release"):
+            fixed = Path(*parts[:i], *parts[i + 2:])
+            if fixed.exists():
+                return fixed
+            break
+    return p
+
+
 def find_python(explicit=None):
     """Find the best Python 3.10+ interpreter.
     Priority: explicit (bundled runtime) → current interpreter → platform installs → existing venv.
     """
     candidates = []
     if explicit:
-        candidates.append(Path(explicit))
+        candidates.append(_deartifact(Path(explicit)))
     # 当前解释器优先：打包后即内置运行时，开发时可能是项目 .venv
-    candidates.append(Path(sys.executable))
+    candidates.append(_deartifact(Path(sys.executable)))
     if platform.system() == "Windows":
         local = os.environ.get("LOCALAPPDATA")
         if local:
@@ -304,6 +321,58 @@ def verify_imports(venv_path: Path):
     return missing
 
 
+def unify_libomp(venv_path: Path):
+    """统一 venv 内的 OpenMP 运行时（仅 macOS）。
+
+    torch / faiss / scikit-learn 的 macOS wheel 各自 bundle 了一份 libomp.dylib，
+    且版本不同。同时加载多份 OpenMP 运行时会破坏其内部全局状态，表现为
+    `OMP: Error #179: Function pthread_mutex_init failed`，或在加载模型
+    （weight_norm）阶段直接 SIGSEGV（日志里的"转换进程异常退出 exit code -1"）。
+    这里把其他包里的 libomp 换成指向 torch 那份的符号链接，只保留单一运行时。
+
+    每次启动都跑：pip 升级 faiss/sklearn 会把符号链接覆盖回真实文件。
+    """
+    if platform.system() != "Darwin":
+        return
+    venv_python = venv_python_path(venv_path)
+    try:
+        site = subprocess.run(
+            [str(venv_python), "-c",
+             "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+    except Exception:
+        return
+    if not site:
+        return
+
+    canonical = Path(site) / "torch" / "lib" / "libomp.dylib"
+    if not canonical.is_file():
+        return
+    try:
+        canonical_real = canonical.resolve()
+    except OSError:
+        return
+
+    changed = 0
+    for omp in Path(site).glob("*/.dylibs/libomp.dylib"):
+        if omp.is_symlink() or not omp.is_file():
+            continue
+        try:
+            if omp.resolve() == canonical_real:
+                continue
+        except OSError:
+            continue
+        try:
+            omp.unlink()
+            omp.symlink_to(canonical)
+            changed += 1
+        except OSError as e:
+            emit(f"  统一 libomp 失败 {omp}: {e}")
+    if changed:
+        emit(f"已统一 {changed} 处 OpenMP 运行时（消除多份 libomp 冲突）")
+
+
 def main():
     emit(f"系统: {platform.system()} {platform.release()} ({platform.machine()})")
     emit("开始检查 Python 环境...")
@@ -414,6 +483,8 @@ def main():
             emit("部分依赖安装失败，请检查网络后重启应用")
             sys.exit(1)
         emit("缺失依赖安装完成")
+
+    unify_libomp(venv_path)
 
     emit("Python 环境配置完成！")
     emit(f"虚拟环境路径: {venv_path}")

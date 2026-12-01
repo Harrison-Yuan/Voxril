@@ -8,7 +8,7 @@ __MACOSX/
 __pycache__/
 *.pyc
 *.pyo
-*.egg-info/
+*.egg-info/ 
 .Python
 
 # Virtual env
@@ -21,6 +21,7 @@ venv/
 # Node / Frontend
 node_modules/
 web/node_modules/
+.pnpm-store/
 *.tsbuildinfo
 web/dist/
 
@@ -40,8 +41,7 @@ src-tauri/target/
 *.part
 .tmp/
 
-# Training outputs (user's workspace, not in repo)
-experiments/
+# Training outputs (legacy local runs, not in repo)
 logs/
 weights/
 /logs
@@ -70,14 +70,8 @@ rmvpe_inputs.pth
 content-vec-best.pt
 assets/hubert/contentvec/
 
-# Database (user's local)
-rvc.db
-web/rvc.db
-.workspace-config.json
-
 # Datasets
 dataset/
-.workspace-test/
 
 # Misc
 /opt

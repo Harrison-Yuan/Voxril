@@ -36,6 +36,43 @@ fn voxril_bin() -> String {
         .to_string()
 }
 
+/// 所有 Python 子进程共用的环境变量。
+///
+/// 历史上 OMP/MKL/VECLIB 线程数在三处分别硬编码为 2 和 1，与机器实际核数无关：
+/// 小机器上抢核、大机器上跑不满。现在统一按 `resources::probe()` 的实时结果下发，
+/// 并把「资源 → 参数」的决策（分段、重叠、线程）一并注入子进程。
+///
+/// `foreground=true` 对应用户正在等的流式任务（分离/转换），
+/// `false` 对应 nice 提权让路的后台任务（训练、特征提取、索引）。
+fn common_env(project_root: &Path, data_dir: &Path, foreground: bool) -> Vec<(String, String)> {
+    let stats = crate::resources::probe();
+    let threads = stats.native_threads(foreground).to_string();
+    let hubert_model_path = format!("{}/assets/hubert/vec-768-layer-12.onnx", data_dir.display());
+    let mut vars = vec![
+        ("PYTHONPATH".to_string(), project_root.to_string_lossy().to_string()),
+        ("PYTHONUNBUFFERED".to_string(), "1".to_string()),
+        // 不生成 .pyc：内置运行时装在 src-tauri/bin 下，属于 `tauri dev` 的文件监听范围，
+        // 运行期往里写 __pycache__ 会触发「重建 → 重启 → 再写」的死循环。
+        ("PYTHONDONTWRITEBYTECODE".to_string(), "1".to_string()),
+        ("KMP_DUPLICATE_LIB_OK".to_string(), "TRUE".to_string()),
+        ("OMP_NUM_THREADS".to_string(), threads.clone()),
+        ("MKL_NUM_THREADS".to_string(), threads.clone()),
+        ("OPENBLAS_NUM_THREADS".to_string(), threads.clone()),
+        ("NUMEXPR_NUM_THREADS".to_string(), threads.clone()),
+        ("VECLIB_MAXIMUM_THREADS".to_string(), threads.clone()),
+        ("RVC_DATA_DIR".to_string(), data_dir.to_string_lossy().to_string()),
+        (
+            "RVC_CONFIG_DIR".to_string(),
+            data_dir.join("configs").to_string_lossy().to_string(),
+        ),
+        ("HUBERT_MODEL_PATH".to_string(), hubert_model_path),
+        ("VOXRIL_BIN".to_string(), voxril_bin()),
+        ("PATH".to_string(), build_path_with_ffmpeg(project_root)),
+    ];
+    vars.extend(stats.to_env(stats.native_threads(foreground)));
+    vars
+}
+
 fn check_python_version(path: &PathBuf) -> bool {
     let output = crate::platform::quiet_command(&path.to_string_lossy())
         .arg("--version")
@@ -162,49 +199,19 @@ impl PythonExecutor {
     /// nice_level: override if needed (0=normal, 5=politely yield, 10=very polite)
     pub fn build_command(&self, script_path: &str, args: Vec<String>, nice_level: i32) -> TokioCommand {
         let mut cmd = crate::platform::tokio_python_command(&self.python_cmd, nice_level);
-        let data_dir_str = self.data_dir.to_string_lossy().to_string();
-        let hubert_model_path = format!("{}/assets/hubert/vec-768-layer-12.onnx", data_dir_str);
-        let configs_dir = self.data_dir.join("configs").to_string_lossy().to_string();
         cmd.arg(script_path)
             .args(args)
             .current_dir(&self.project_root)
-            .env("PYTHONPATH", &self.project_root)
-            .env("PYTHONUNBUFFERED", "1")
-            .env("KMP_DUPLICATE_LIB_OK", "TRUE")
-            .env("OMP_NUM_THREADS", "2")
-            .env("MKL_NUM_THREADS", "2")
-            .env("OPENBLAS_NUM_THREADS", "2")
-            .env("NUMEXPR_NUM_THREADS", "2")
-            .env("VECLIB_MAXIMUM_THREADS", "2")
-            .env("RVC_DATA_DIR", &data_dir_str)
-            .env("RVC_CONFIG_DIR", &configs_dir)
-            .env("HUBERT_MODEL_PATH", &hubert_model_path)
-            .env("VOXRIL_BIN", voxril_bin())
-            .env("PATH", build_path_with_ffmpeg(&self.project_root));
+            .envs(common_env(&self.project_root, &self.data_dir, true));
         cmd
     }
 
     fn build_native_command(&self, script_path: &str, args: Vec<String>) -> Command {
         let mut cmd = crate::platform::python_command(&self.python_cmd, 5);
-        let data_dir_str = self.data_dir.to_string_lossy().to_string();
-        let hubert_model_path = format!("{}/assets/hubert/vec-768-layer-12.onnx", data_dir_str);
-        let configs_dir = self.data_dir.join("configs").to_string_lossy().to_string();
         cmd.arg(script_path)
             .args(args)
             .current_dir(&self.project_root)
-            .env("PYTHONPATH", &self.project_root)
-            .env("PYTHONUNBUFFERED", "1")
-            .env("KMP_DUPLICATE_LIB_OK", "TRUE")
-            .env("OMP_NUM_THREADS", "2")
-            .env("MKL_NUM_THREADS", "2")
-            .env("OPENBLAS_NUM_THREADS", "2")
-            .env("NUMEXPR_NUM_THREADS", "2")
-            .env("VECLIB_MAXIMUM_THREADS", "2")
-            .env("RVC_DATA_DIR", &data_dir_str)
-            .env("RVC_CONFIG_DIR", &configs_dir)
-            .env("HUBERT_MODEL_PATH", &hubert_model_path)
-            .env("VOXRIL_BIN", voxril_bin())
-            .env("PATH", build_path_with_ffmpeg(&self.project_root));
+            .envs(common_env(&self.project_root, &self.data_dir, true));
         cmd
     }
 
@@ -264,27 +271,29 @@ impl PythonExecutor {
     }
 
     pub async fn run_detached_with_log(&self, script_path: &str, args: Vec<String>, log_path: PathBuf) -> Result<u32> {
-        let data_dir_str = self.data_dir.to_string_lossy().to_string();
-        let hubert_model_path = format!("{}/assets/hubert/vec-768-layer-12.onnx", data_dir_str);
-        let rmvpe_root = format!("{}/assets/rmvpe", data_dir_str);
+        self.run_detached_with_env(script_path, args, log_path, Vec::new()).await
+    }
+
+    /// 启动后台任务，并额外下发该任务专属的资源决策变量。
+    ///
+    /// `extra_env` 用来传按任务类型算出的参数（如训练的数据集常驻开关、worker 数），
+    /// 通用变量由 `common_env` 统一负责，避免各处重复拼接。
+    pub async fn run_detached_with_env(
+        &self,
+        script_path: &str,
+        args: Vec<String>,
+        log_path: PathBuf,
+        extra_env: Vec<(String, String)>,
+    ) -> Result<u32> {
+        let rmvpe_root = format!("{}/assets/rmvpe", self.data_dir.display());
         let mut cmd = crate::platform::python_command(&self.python_cmd, 10);
         cmd.arg(script_path)
             .args(args)
             .current_dir(&self.project_root)
-            .env("PYTHONPATH", &self.project_root)
-            .env("PYTHONUNBUFFERED", "1")
-            .env("KMP_DUPLICATE_LIB_OK", "TRUE")
-            .env("OMP_NUM_THREADS", "1")
-            .env("MKL_NUM_THREADS", "1")
-            .env("OPENBLAS_NUM_THREADS", "1")
-            .env("NUMEXPR_NUM_THREADS", "1")
-            .env("VECLIB_MAXIMUM_THREADS", "1")
-            .env("RVC_DATA_DIR", &data_dir_str)
-            .env("HUBERT_MODEL_PATH", &hubert_model_path)
+            // 后台任务：线程让路，但仍下发同一套资源自适应参数
+            .envs(common_env(&self.project_root, &self.data_dir, false))
+            .envs(extra_env)
             .env("rmvpe_root", &rmvpe_root)
-            .env("RVC_CONFIG_DIR", &format!("{}/configs", data_dir_str))
-            .env("VOXRIL_BIN", voxril_bin())
-            .env("PATH", build_path_with_ffmpeg(&self.project_root))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 

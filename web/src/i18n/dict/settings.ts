@@ -33,24 +33,9 @@ export const settings = {
 
     // ── 工作目录卡片 ──
     'settings.workspace_desc': '所有训练数据、模型文件和索引文件都存储在此目录下',
-    'settings.workspace_restart_warn': '修改后需要重启应用才能生效',
+    'settings.workspace_open': '打开目录',
+    'settings.workspace_follow_data': '工作区固定在数据目录下的 workspace 文件夹，改数据目录即改工作区（需重启）。',
     'settings.storage_scan_failed': '统计存储占用失败：{err}',
-
-    // ── 工作区结构升级 ──
-    'settings.layout_card': '工作区结构',
-    'settings.layout_v2_tag': '新布局（v2）',
-    'settings.layout_v1_tag': '旧布局（v1）',
-    'settings.layout_migrated_at': '升级于 ',
-    'settings.layout_v2_desc': '目录已整理为「进 / 算 / 出 / 留」四层：inputs、work、outputs、models。',
-    'settings.layout_v1_desc': '可将工作区整理为「进 / 算 / 出 / 留」四层结构：素材进 inputs，计算产物进 work，成品进 outputs，模型资产进 models。迁移前可先预览，失败会自动回滚。',
-    'settings.layout_preview_btn': '预览升级',
-    'settings.migrate_preview_title': '升级工作区结构（预览）',
-    'settings.migrate_preview_summary': '共 {n} 项，合计 {size}。迁移为同卷重命名，瞬时完成；任一项失败会整体回滚。',
-    'settings.migrate_preview_empty': '没有需要移动的内容，升级只会建立新目录结构。',
-    'settings.migrate_start': '开始升级',
-    'settings.migrate_done': '升级完成：移动 {n} 项，共 {size}',
-    'settings.migrate_failed': '升级失败：{err}',
-    'settings.preview_failed': '生成迁移预览失败：{err}',
 
     // ── 清理中心 ──
     'settings.cleanup_card': '清理中心',
@@ -76,11 +61,11 @@ export const settings = {
     // ── 分离页：模型选项 ──
     'uvr.model_tooltip': '不同的模型擅长不同的分离任务',
     'uvr.model_bs_roformer': 'BS-RoFormer (人声/伴奏)',
-    'uvr.model_bs_roformer_desc': '当前最强的人声分离模型，SDR 12.97',
+    'uvr.model_bs_roformer_desc': '主力人声分离模型，兼顾人声干净度与伴奏完整度',
     'uvr.model_mdx_main': 'MDX-Net Main Vocals (主唱)',
     'uvr.model_mdx_main_desc': '专门用于分离主唱，尽可能去除和声与伴奏',
-    'uvr.model_mdx_karaoke2': 'MDX-Net Karaoke 2 (去和声)',
-    'uvr.model_mdx_karaoke2_desc': '去除伴奏的同时，尽可能剥离背景和声',
+    'uvr.model_mel_karaoke': 'MelBand Karaoke (主唱/和声分离)',
+    'uvr.model_mel_karaoke_desc': '剥离背景和声最彻底，只留主唱；比 MDX 系慢，追求速度可改用 MDX Main',
     'uvr.model_mdx_voc_ft': 'MDX-Net Voc FT (经典)',
     'uvr.model_mdx_voc_ft_desc': '经典的 MDX-Net 人声提取模型，稳定性好',
     'uvr.model_kim_v2': 'Kim Vocal 2 (清晰人声)',
@@ -176,24 +161,9 @@ export const settings = {
 
     // ── 工作目录卡片 ──
     'settings.workspace_desc': 'All training data, model files, and index files are stored in this directory.',
-    'settings.workspace_restart_warn': 'Changes require a restart to take effect',
+    'settings.workspace_open': 'Open folder',
+    'settings.workspace_follow_data': 'The workspace is the workspace folder inside your data directory. Changing the data directory moves it too (restart required).',
     'settings.storage_scan_failed': 'Failed to scan storage usage: {err}',
-
-    // ── 工作区结构升级 ──
-    'settings.layout_card': 'Workspace Layout',
-    'settings.layout_v2_tag': 'New layout (v2)',
-    'settings.layout_v1_tag': 'Old layout (v1)',
-    'settings.layout_migrated_at': 'Migrated ',
-    'settings.layout_v2_desc': 'Directories are organized into inputs / work / outputs / models.',
-    'settings.layout_v1_desc': 'Reorganize the workspace into inputs / work / outputs / models. You can preview first; any failure rolls back automatically.',
-    'settings.layout_preview_btn': 'Preview upgrade',
-    'settings.migrate_preview_title': 'Upgrade workspace layout (preview)',
-    'settings.migrate_preview_summary': '{n} items, {size} total. Moves are same-volume renames and roll back on any failure.',
-    'settings.migrate_preview_empty': 'Nothing to move; the upgrade only creates the new directory structure.',
-    'settings.migrate_start': 'Upgrade',
-    'settings.migrate_done': 'Upgrade complete: moved {n} items, {size} total',
-    'settings.migrate_failed': 'Upgrade failed: {err}',
-    'settings.preview_failed': 'Failed to generate migration preview: {err}',
 
     // ── 清理中心 ──
     'settings.cleanup_card': 'Cleanup Center',
@@ -219,11 +189,11 @@ export const settings = {
     // ── 分离页：模型选项 ──
     'uvr.model_tooltip': 'Different models excel at different separation tasks',
     'uvr.model_bs_roformer': 'BS-RoFormer (Vocals/Accompaniment)',
-    'uvr.model_bs_roformer_desc': 'The strongest vocal separation model so far, SDR 12.97',
+    'uvr.model_bs_roformer_desc': 'Primary vocal separator, balancing vocal purity and accompaniment completeness',
     'uvr.model_mdx_main': 'MDX-Net Main Vocals (Lead)',
     'uvr.model_mdx_main_desc': 'Isolates the lead vocal, removing harmonies and accompaniment',
-    'uvr.model_mdx_karaoke2': 'MDX-Net Karaoke 2 (Backing Removal)',
-    'uvr.model_mdx_karaoke2_desc': 'Removes the accompaniment while stripping backing harmonies',
+    'uvr.model_mel_karaoke': 'MelBand Karaoke (lead/backing separation)',
+    'uvr.model_mel_karaoke_desc': 'Strips backing harmonies most thoroughly, leaving the lead vocal; slower than the MDX models',
     'uvr.model_mdx_voc_ft': 'MDX-Net Voc FT (Classic)',
     'uvr.model_mdx_voc_ft_desc': 'Classic MDX-Net vocal extraction model, very stable',
     'uvr.model_kim_v2': 'Kim Vocal 2 (Clean Vocals)',

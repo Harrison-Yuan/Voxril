@@ -100,7 +100,7 @@ export default function UVRPage() {
   const UVR_MODELS = [
     { value: 'model_bs_roformer_ep_317_sdr_12.9755.ckpt', label: t('uvr.model_bs_roformer'), desc: t('uvr.model_bs_roformer_desc') },
     { value: 'UVR_MDXNET_Main.onnx', label: t('uvr.model_mdx_main'), desc: t('uvr.model_mdx_main_desc') },
-    { value: 'UVR-MDX-NET-KARA_2.onnx', label: t('uvr.model_mdx_karaoke2'), desc: t('uvr.model_mdx_karaoke2_desc') },
+    { value: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: t('uvr.model_mel_karaoke'), desc: t('uvr.model_mel_karaoke_desc') },
     { value: 'UVR-MDX-NET-Voc_FT.onnx', label: t('uvr.model_mdx_voc_ft'), desc: t('uvr.model_mdx_voc_ft_desc') },
     { value: 'Kim_Vocal_2.onnx', label: t('uvr.model_kim_v2'), desc: t('uvr.model_kim_v2_desc') },
   ]

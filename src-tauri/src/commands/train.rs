@@ -4,6 +4,7 @@ use crate::run_manifest::{
     self, AssetRef, DatasetInfo, RunManifest, StageInfo, StageStatus, TrainParams,
 };
 use crate::state::AppState;
+use crate::task_scheduler::TaskKind;
 use crate::utils::kill_orphan_multiprocessing;
 use crate::workspace_layout::{
     hardlink_or_copy, parse_run_target, RunTarget, WorkspaceLayout,
@@ -12,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::State;
 
-/// 批次工作位路径。布局版本由 workspace/layout.json 决定（v1: experiments/，v2: work/runs/）。
+/// 批次工作位路径：`work/runs/<voice>/<run_id>`。
 fn run_path_for(workspace_root: &Path, exp_dir: &str) -> std::path::PathBuf {
-    WorkspaceLayout::detect(workspace_root).run_path(exp_dir)
+    WorkspaceLayout::new(workspace_root).run_path(exp_dir)
 }
 
 // ───────────────────────── 批次（run）生命周期 ─────────────────────────
@@ -28,7 +29,7 @@ fn manifest_file(layout: &WorkspaceLayout, voice: &str, run_id: &str) -> PathBuf
         .join(format!("{}.json", run_id))
 }
 
-/// 某声音最新的合法批次号（字典序即时间序）；旧布局版本目录（`v2_40k`）不算批次。
+/// 某声音最新的合法批次号（字典序即时间序）；导入音色的版本目录（`v2_40k`）不算批次。
 fn latest_run_id(layout: &WorkspaceLayout, voice: &str) -> Option<String> {
     let entries = std::fs::read_dir(layout.runs_root().join(voice)).ok()?;
     entries
@@ -793,6 +794,8 @@ pub async fn preprocess_dataset(
     if_f0: bool,
     state: State<'_, AppState>,
 ) -> Result<PreprocessResponse, String> {
+    // 多进程 CPU/IO 重活：与其它 CPU 阶段互斥，但允许与训练并行（各吃一侧资源）
+    let slot = state.tasks.acquire(TaskKind::Preprocess).await?;
     let trainset_path = Path::new(&trainset_dir);
     if !trainset_path.exists() {
         return Err(format!("训练集路径不存在: {}", trainset_dir));
@@ -817,9 +820,9 @@ pub async fn preprocess_dataset(
     let effective_np = np_process.min(max_workers);
 
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
+    let layout = WorkspaceLayout::new(&workspace_root);
 
-    // New：新建批次；Batch：复用已有批次；Legacy：旧布局，不参与批次化
+    // New：新建批次；Batch：复用已有批次；Imported：导入音色，不参与批次化
     let (run_name, batch) = match parse_run_target(&exp_dir)? {
         RunTarget::New { voice } => {
             let run_id = create_batch(
@@ -848,7 +851,7 @@ pub async fn preprocess_dataset(
             let name = format!("{}/{}", voice, run_id);
             (name, Some((voice, run_id)))
         }
-        RunTarget::Legacy => (exp_dir.clone(), None),
+        RunTarget::Imported => (exp_dir.clone(), None),
     };
 
     let exp_path = layout.run_path(&run_name);
@@ -873,6 +876,8 @@ pub async fn preprocess_dataset(
         .await
         .map_err(|e| format!("Failed to initialize preprocess log: {}", e))?;
 
+    // 子进程是脱管的：命令返回后槽位必须继续占着，由进程探测负责回收
+    slot.detach();
     let result = executor
         .run_detached_with_log("infer/modules/train/preprocess_optimized.py", args, log_path.clone())
         .await;
@@ -902,12 +907,15 @@ pub async fn extract_f0_features(
     exp_dir: String,
     state: State<'_, AppState>,
 ) -> Result<TrainResponse, String> {
+    // F0 提取是 CPU 密集阶段，与训练可并行，但不与其它 CPU 阶段叠加
+    let slot = state.tasks.acquire(TaskKind::ExtractF0).await?;
+
     kill_orphan_multiprocessing();
 
     let executor = PythonExecutor::new(state.project_root.clone(), state.data_dir.clone());
 
     let workspace_root = state.workspace_root.read().await;
-    let layout = WorkspaceLayout::detect(&*workspace_root);
+    let layout = WorkspaceLayout::new(&*workspace_root);
     let exp_path = layout.run_path(&exp_dir);
     let batch = match parse_run_target(&exp_dir) {
         Ok(RunTarget::Batch { voice, run_id }) => Some((voice, run_id)),
@@ -939,6 +947,8 @@ pub async fn extract_f0_features(
         f0_method.clone(),
     ];
 
+    // 脱管子进程，槽位交由进程探测回收
+    slot.detach();
     let result = executor
         .run_detached_with_log("infer/modules/train/extract/extract_f0_print.py", args, log_path.clone())
         .await;
@@ -961,12 +971,16 @@ pub async fn extract_audio_features(
     exp_dir: String,
     state: State<'_, AppState>,
 ) -> Result<TrainResponse, String> {
+    // HuBERT 特征提取当前实际跑在 CPU（ONNX CPU EP），因此归入 CPU 档；
+    // 若将来改成 MPS 推理，这里要一并挪到 Accelerator 档。
+    let slot = state.tasks.acquire(TaskKind::ExtractFeature).await?;
+
     kill_orphan_multiprocessing();
 
     let executor = PythonExecutor::new(state.project_root.clone(), state.data_dir.clone());
     
     let workspace_root = state.workspace_root.read().await;
-    let layout = WorkspaceLayout::detect(&*workspace_root);
+    let layout = WorkspaceLayout::new(&*workspace_root);
     let exp_path = layout.run_path(&exp_dir);
     let batch = match parse_run_target(&exp_dir) {
         Ok(RunTarget::Batch { voice, run_id }) => Some((voice, run_id)),
@@ -1002,6 +1016,8 @@ pub async fn extract_audio_features(
         "False".to_string(),
     ];
 
+    // 脱管子进程，槽位交由进程探测回收
+    slot.detach();
     let result = executor
         .run_detached_with_log("infer/modules/train/extract_feature_print.py", args, log_path.clone())
         .await;
@@ -1023,39 +1039,23 @@ pub async fn train_model(
     config: TrainRequest,
     state: State<'_, AppState>,
 ) -> Result<TrainResponse, String> {
-    // 互斥检查：禁止多个重任务并行
-    {
-        let task = state.active_heavy_task.lock().await;
-        if let Some(ref running) = *task {
-            // 检查训练进程是否实际存活，如果已死则自动清除僵尸锁
-            let alive = crate::process_killer::is_process_running("train.py");
-            if !alive {
-                drop(task);
-                let mut lock = state.active_heavy_task.lock().await;
-                if lock.as_deref() == Some("train") {
-                    *lock = None;
-                }
-                eprintln!("[train] 检测到前次训练进程已退出，自动清除任务锁");
-            } else {
-                return Err(format!(
-                    "系统当前有任务正在运行: [{}]，请等待其完成后再开始训练。",
-                    running
-                ));
-            }
-        }
-    }
+    // 抢占训练槽位（含僵尸锁自愈与直播互斥）。中途任何错误返回都会由守卫自动归还。
+    let train_slot = state
+        .tasks
+        .acquire(crate::task_scheduler::TaskKind::Train)
+        .await?;
 
     kill_orphan_multiprocessing();
 
     let executor = PythonExecutor::new(state.project_root.clone(), state.data_dir.clone());
 
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
+    let layout = WorkspaceLayout::new(&workspace_root);
 
-    // 训练必须落在已建批次上；旧布局目录仍按原语义放行（不写清单、不归档）
+    // 训练必须落在已建批次上；外部导入的音色目录仍按原语义放行（不写清单、不归档）
     let run_ctx = match parse_run_target(&config.exp_dir)? {
         RunTarget::Batch { voice, run_id } => Some((voice, run_id)),
-        RunTarget::Legacy => None,
+        RunTarget::Imported => None,
         RunTarget::New { voice } => {
             return Err(format!(
                 "声音「{}」还没有训练批次，请先完成数据预处理。",
@@ -1223,6 +1223,13 @@ pub async fn train_model(
         }
     }
 
+    // 训练的资源参数由机器实时状态决定：此前 -bs 恒为前端默认值 1、-c 恒为 0，
+    // 结果是内存充裕的机器白跑（cache 分支甚至成了死代码），紧张时又容易撑爆。
+    let dataset_mb = crate::resources::audio_size_mb(&exp_path);
+    let resource_plan = crate::resources::probe().training(dataset_mb);
+    let batch_size = resource_plan.batch_size;
+    let cache_data = if resource_plan.cache_data_in_gpu { "1" } else { "0" };
+
     let args = vec![
         "-e".to_string(),
         exp_path.to_string_lossy().to_string(),
@@ -1231,7 +1238,7 @@ pub async fn train_model(
         "-f0".to_string(),
         if config.if_f0 { "1" } else { "0" }.to_string(),
         "-bs".to_string(),
-        config.batch_size.to_string(),
+        batch_size.to_string(),
         "-te".to_string(),
         config.total_epoch.to_string(),
         "-se".to_string(),
@@ -1243,7 +1250,7 @@ pub async fn train_model(
         "-l".to_string(),
         if config.if_save_latest { "1" } else { "0" }.to_string(),
         "-c".to_string(),
-        "0".to_string(),
+        cache_data.to_string(),
         "-sw".to_string(),
         if config.if_save_every_weights { "1" } else { "0" }.to_string(),
         "-v".to_string(),
@@ -1261,7 +1268,8 @@ pub async fn train_model(
         manifest.if_f0 = config.if_f0;
         manifest.params = Some(TrainParams {
             epochs: config.total_epoch.max(0) as u32,
-            batch_size: config.batch_size.max(0) as u32,
+            // 记录实际生效的值（来自资源自适应），而不是前端那个改不到的默认 1
+            batch_size: batch_size.max(0) as u32,
             save_epoch: config.save_epoch.max(0) as u32,
             f0_method: Some(config.f0_method.clone()),
             np: Some(config.np_process.max(0) as u32),
@@ -1289,17 +1297,24 @@ pub async fn train_model(
             .map_err(|e| format!("Failed to write training log marker: {}", e))?;
     }
 
-    // 设置任务令牌
-    *state.active_heavy_task.lock().await = Some("train".to_string());
-
+    // DataLoader 工作进程数也按实时资源下发（train.py 里原本只按设备名一刀切）
+    let train_env = vec![(
+        "VOXRIL_TRAIN_NUM_WORKERS".to_string(),
+        resource_plan.num_workers.to_string(),
+    )];
     let result = executor
-        .run_detached_with_log("infer/modules/train/train.py", args, train_log_path.clone())
+        .run_detached_with_env(
+            "infer/modules/train/train.py",
+            args,
+            train_log_path.clone(),
+            train_env,
+        )
         .await;
     let pid = match result {
         Ok(p) => p,
         Err(e) => {
-            // 启动失败，立即释放令牌
-            *state.active_heavy_task.lock().await = None;
+            // 启动失败，归还槽位
+            train_slot.release().await;
             if let Some((voice, run_id)) = &run_ctx {
                 mark_stage_failed(&layout, voice, run_id, |stages| &mut stages.train);
             }
@@ -1309,8 +1324,8 @@ pub async fn train_model(
     // 记录训练 PID，进程退出或取消时自动清理
     *state.train_pid.lock().await = Some(pid);
 
-    // 后台监视训练进程退出：清令牌 + 批次收尾（归档 → R1 回收 → 写清单 → 登记索引）
-    let task_ref = state.active_heavy_task.clone();
+    // 后台监视训练进程退出：归还槽位 + 批次收尾（归档 → R1 回收 → 写清单 → 登记索引）
+    let monitor_slot = train_slot.detach();
     let exp_path_str_monitor = exp_path.to_string_lossy().to_string();
     let monitor_exp_path = exp_path.clone();
     let monitor_ws = workspace_root.clone();
@@ -1332,12 +1347,7 @@ pub async fn train_model(
             if miss_streak < 3 {
                 continue;
             }
-            {
-                let mut lock = task_ref.lock().await;
-                if lock.as_deref() == Some("train") {
-                    *lock = None;
-                }
-            }
+            monitor_slot.release().await;
             if let Some((voice, run_id)) = &run_ctx {
                 finalize_training(
                     &monitor_ws,
@@ -1376,13 +1386,8 @@ pub async fn stop_training(
     crate::process_killer::kill_by_pattern("torch.distributed", 0);
     crate::process_killer::kill_multiprocessing_spawn();
 
-    // 无论如何，清除任务令牌 + 训练 PID
-    {
-        let mut lock = state.active_heavy_task.lock().await;
-        if lock.as_deref() == Some("train") {
-            *lock = None;
-        }
-    }
+    // 无论如何，归还训练槽位 + 清除训练 PID（监视器随后也会 release，代次不匹配则无操作）
+    state.tasks.release_kind(TaskKind::Train).await;
     *state.train_pid.lock().await = None;
 
     let msg = if gracefully_exited {
@@ -1399,11 +1404,15 @@ pub async fn train_index(
     exp_dir: String,
     state: State<'_, AppState>,
 ) -> Result<TrainResponse, String> {
+    // 索引训练会把全部特征一次性拼进内存，既要防与其它 CPU 阶段叠加，
+    // 也要防与训练同时把内存吃穿
+    let _slot = state.tasks.acquire(TaskKind::TrainIndex).await?;
+
     let executor = PythonExecutor::new(state.project_root.clone(), state.data_dir.clone());
 
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
-    // 索引归档需要批次号；旧布局目录不做归档
+    let layout = WorkspaceLayout::new(&workspace_root);
+    // 索引归档需要批次号；导入音色目录不做归档
     let run_ctx = match parse_run_target(&exp_dir)? {
         RunTarget::Batch { voice, run_id } => Some((voice, run_id)),
         _ => None,
@@ -1536,6 +1545,9 @@ pub async fn build_index_cache(
     index_path: String,
     state: State<'_, AppState>,
 ) -> Result<TrainResponse, String> {
+    // 索引缓存构建同样是整份特征进内存的 CPU 任务
+    let _slot = state.tasks.acquire(TaskKind::IndexCache).await?;
+
     if !Path::new(&index_path).exists() {
         return Ok(TrainResponse {
             ok: false,
@@ -1731,7 +1743,7 @@ pub async fn get_run_manifest(
     state: State<'_, AppState>,
 ) -> Result<RunManifest, String> {
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
+    let layout = WorkspaceLayout::new(&workspace_root);
     let (voice, run_id) = match parse_run_target(&exp_dir)? {
         RunTarget::Batch { voice, run_id } => (voice, run_id),
         RunTarget::New { voice } => {
@@ -1770,8 +1782,8 @@ pub struct ExperimentSummary {
     pub run_id: String,
     /// 采样率（`32k` / `40k` / `48k`）。清单缺失且无法从目录名解析时为 None。
     pub sr: Option<String>,
-    /// 旧布局版本目录（`v2_40k`），不参与批次化，仅用于兼容展示。
-    pub legacy: bool,
+    /// 外部导入音色的版本目录（`v2_40k`），不参与批次化，仅用于展示。
+    pub imported: bool,
     /// 训练完成时的最终 epoch；未训练或未完成时为 None。
     pub epoch: Option<u32>,
     /// 数据集指纹（`run.json.dataset.fingerprint`）；清单缺失时为 None。
@@ -1782,8 +1794,8 @@ pub struct ExperimentSummary {
     pub bytes: u64,
 }
 
-/// 旧布局版本目录名（`v2_40k`）可反推出采样率；新批次号一律解析失败。
-fn legacy_version_sr(dir_name: &str) -> Option<String> {
+/// 导入音色的版本目录名（`v2_40k`）可反推出采样率；新批次号一律解析失败。
+fn imported_version_sr(dir_name: &str) -> Option<String> {
     let re = regex::Regex::new(r"^v\d+_(32|40|48)k$").ok()?;
     let captures = re.captures(dir_name)?;
     captures.get(1).map(|m| format!("{}k", m.as_str()))
@@ -1866,7 +1878,7 @@ pub async fn get_run_usage(
     state: State<'_, AppState>,
 ) -> Result<RunUsage, String> {
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
+    let layout = WorkspaceLayout::new(&workspace_root);
     let work_dir = run_path_for(&workspace_root, &exp_dir);
     if !work_dir.is_dir() {
         return Err(format!("批次工作位不存在：{}", exp_dir));
@@ -1947,7 +1959,7 @@ pub async fn list_experiments(
     state: State<'_, AppState>,
 ) -> Result<Vec<ExperimentSummary>, String> {
     let workspace_root = state.workspace_root.read().await.clone();
-    let layout = WorkspaceLayout::detect(&workspace_root);
+    let layout = WorkspaceLayout::new(&workspace_root);
     let exp_root = layout.runs_root();
     tokio::fs::create_dir_all(&exp_root).await.ok();
 
@@ -1985,15 +1997,15 @@ pub async fn list_experiments(
                 continue;
             }
             let run_id = run_entry.file_name().to_string_lossy().to_string();
-            // 白名单：新批次号或旧布局版本目录；`_backup_*` 之类不当作批次
-            let legacy_sr = legacy_version_sr(&run_id);
-            if !run_manifest::is_valid_run_id(&run_id) && legacy_sr.is_none() {
+            // 白名单：新批次号或导入音色的版本目录；`_backup_*` 之类不当作批次
+            let imported_sr = imported_version_sr(&run_id);
+            if !run_manifest::is_valid_run_id(&run_id) && imported_sr.is_none() {
                 continue;
             }
 
             let work_dir = run_entry.path();
             let manifest = run_manifest::read_manifest(&manifest_file(&layout, &voice, &run_id)).ok();
-            let sr = legacy_sr
+            let sr = imported_sr
                 .clone()
                 .or_else(|| manifest.as_ref().map(|m| m.sr.clone()));
             let epoch = manifest
@@ -2008,7 +2020,7 @@ pub async fn list_experiments(
                 voice: voice.clone(),
                 run_id,
                 sr,
-                legacy: legacy_sr.is_some(),
+                imported: imported_sr.is_some(),
                 epoch,
                 fingerprint,
                 has_model,

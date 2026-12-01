@@ -7,9 +7,8 @@
 use crate::commands::infer::unique_output_path;
 use crate::database::OutputRecord;
 use crate::state::AppState;
-use crate::workspace_layout::{OutputKind, WorkspaceLayout};
+use crate::workspace_layout::WorkspaceLayout;
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
@@ -43,7 +42,7 @@ pub struct FinalizeResponse {
 pub async fn list_outputs(state: State<'_, AppState>) -> Result<Vec<OutputItem>, String> {
     let layout = {
         let workspace_root = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace_root)
+        WorkspaceLayout::new(&*workspace_root)
     };
 
     import_unregistered(&layout, &state).await;
@@ -106,7 +105,7 @@ pub async fn finalize_output(
 
     let layout = {
         let workspace_root = state.workspace_root.read().await;
-        WorkspaceLayout::detect(&*workspace_root)
+        WorkspaceLayout::new(&*workspace_root)
     };
     let final_dir = layout.final_output_dir();
     let stem = src
@@ -167,21 +166,8 @@ pub async fn set_output_starred(
 
 /// 扫描输出目录，把尚未登记的历史成品补入索引。
 async fn import_unregistered(layout: &WorkspaceLayout, state: &State<'_, AppState>) {
-    // v2 下 converted/mixed 共用 `outputs/draft`，此时按文件名区分类型
-    let mut dirs: HashMap<PathBuf, Option<&'static str>> = HashMap::new();
-    for (dir, kind) in [
-        (layout.output_dir(OutputKind::Vocal), Some("converted")),
-        (layout.output_dir(OutputKind::Mixed), Some("mixed")),
-        (layout.final_output_dir(), None),
-    ] {
-        dirs.entry(dir)
-            .and_modify(|existing| {
-                if *existing != kind {
-                    *existing = None;
-                }
-            })
-            .or_insert(kind);
-    }
+    // 目录不携带类型：`outputs/draft` 同时存放转换人声与混音成品，一律按文件名识别
+    let dirs = [(layout.draft_dir(), false), (layout.final_output_dir(), true)];
 
     let existing: std::collections::HashSet<String> = state
         .db
@@ -190,9 +176,7 @@ async fn import_unregistered(layout: &WorkspaceLayout, state: &State<'_, AppStat
         .map(|records| records.into_iter().map(|r| r.path).collect())
         .unwrap_or_default();
 
-    let final_dir = layout.final_output_dir();
-    for (dir, fixed_kind) in dirs {
-        let is_final = dir == final_dir;
+    for (dir, is_final) in dirs {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(_) => continue,
@@ -209,7 +193,7 @@ async fn import_unregistered(layout: &WorkspaceLayout, state: &State<'_, AppStat
             let Some(meta) = parse_output_name(&path) else {
                 continue;
             };
-            let kind = fixed_kind.unwrap_or(meta.kind).to_string();
+            let kind = meta.kind.to_string();
             let created_at = entry
                 .metadata()
                 .ok()
@@ -252,7 +236,7 @@ struct ParsedName {
 /// 从成品文件名解析元数据。无法识别时仅返回 `song`（文件名本身），其余留空。
 ///
 /// 合成作品有两种历史写法：新的是 `merged_<歌名>_...` 前缀，旧的是 `<歌名>_..._mix<时分>` 后缀，
-/// 两者都要认，否则 v2 布局下 `outputs/draft` 里的混音成品会被登记成人声。
+/// 两者都要认，否则 `outputs/draft` 里的混音成品会被登记成人声。
 fn parse_output_name(path: &Path) -> Option<ParsedName> {
     let full = path.file_stem().and_then(|s| s.to_str())?.to_string();
     let merged_prefix = full.starts_with("merged_");

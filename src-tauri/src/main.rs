@@ -14,8 +14,10 @@ mod os_integration;
 mod platform;
 mod process_killer;
 mod python;
+mod resources;
 mod run_manifest;
 mod state;
+mod task_scheduler;
 mod utils;
 mod workspace_layout;
 
@@ -27,15 +29,17 @@ use std::sync::Arc;
 use tauri::Emitter;
 use tauri::Manager;
 
-/// PID 锁文件 — 进程退出时自动清理
+/// 单实例锁文件句柄 — 持锁期间保活到 main 结束。
+///
+/// 不用「写 PID 文件 + 判进程存活」那套：进程被 SIGKILL 或 `process::exit`
+/// 时不会执行析构，锁文件会残留；残留 PID 还可能被别的进程复用，导致之后
+/// 每次启动都误判「已在运行中」而秒退。改用 OS 级排他锁（flock / LockFileEx），
+/// 锁的生命周期绑定文件句柄，进程怎么死都由内核回收，永不残留。
+#[allow(dead_code)]
 struct AppLock {
-    path: PathBuf,
+    file: File,
 }
-impl Drop for AppLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
+
 
 /// Windows 下 ort 使用 load-dynamic 模式，需要 ORT_DYLIB_PATH 指向
 /// onnxruntime.dll。优先复用 Python 环境自带的 DLL，避免依赖外网 CDN。
@@ -90,28 +94,30 @@ async fn main() {
         .join("com.voxril.app");
     let _ = std::fs::create_dir_all(&lock_dir);
     let lock_path = lock_dir.join("voxril.lock");
-    // 检查锁文件：如果存在但对应进程已死，自动清理
-    if lock_path.exists() {
-        let stale = if let Ok(content) = std::fs::read_to_string(&lock_path) {
-            if let Ok(pid) = content.trim().parse::<u32>() {
-                !crate::platform::process_alive(pid)
-            } else { true }
-        } else { true };
-        if stale {
-            let _ = std::fs::remove_file(&lock_path);
-        }
-    }
-    let _lock = match File::create_new(&lock_path) {
-        Ok(mut f) => {
-            let _ = f.write_all(format!("{}", std::process::id()).as_bytes());
-            Some(AppLock { path: lock_path })
-        }
-        Err(e) => {
-            if lock_path.exists() {
+    // 打开（而非 create_new）并尝试排他锁：另一实例持锁时 try_lock 失败。
+    // 锁与句柄同生共死，进程崩溃/被杀后自动释放，不会留下"假占用"。
+    let _lock: Option<AppLock> = match std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+    {
+        Ok(mut f) => match f.try_lock() {
+            Ok(()) => {
+                // 锁内容只写 PID 便于排查，判活完全依赖 flock
+                use std::io::Seek;
+                let _ = f.set_len(0);
+                let _ = f.seek(std::io::SeekFrom::Start(0));
+                let _ = f.write_all(std::process::id().to_string().as_bytes());
+                Some(AppLock { file: f })
+            }
+            Err(_) => {
                 // 另一个实例确实持有锁
                 eprintln!("Voxril 已在运行中");
                 std::process::exit(0);
             }
+        },
+        Err(e) => {
             // 目录/文件不可写（受限环境）时降级为不加锁启动，避免完全无法打开
             eprintln!("[启动] 无法创建单实例锁 {:?}: {}，继续启动", lock_path, e);
             None
@@ -242,7 +248,7 @@ async fn main() {
                      let ws = state.workspace_root.read().await;
                      crate::cleanup::run_cleanup(&project, &ws);
                      // 清理过大的旧日志文件（已有逻辑，保留）
-                     let exp_root = crate::workspace_layout::WorkspaceLayout::detect(&*ws).runs_root();
+                     let exp_root = crate::workspace_layout::WorkspaceLayout::new(&*ws).runs_root();
                      if exp_root.exists() {
                          crate::utils::truncate_logs_in_dir(&exp_root);
                      }
@@ -270,8 +276,6 @@ async fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::workspace::get_workspace,
             commands::workspace::get_datasets_root,
-            commands::workspace::set_workspace,
-            commands::workspace::select_workspace,
             commands::workspace::deep_clean_cache,
             commands::config::get_config,
             commands::config::get_all_configs,
@@ -345,9 +349,6 @@ async fn main() {
             commands::file::reset_experiment,
             commands::file::purge_run,
             commands::file::remove_index_artifacts,
-            commands::layout::get_layout_status,
-            commands::layout::preview_layout_migration,
-            commands::layout::migrate_layout,
             commands::storage::get_storage_report,
             commands::storage::reclaim_all_runs,
             commands::outputs::list_outputs,

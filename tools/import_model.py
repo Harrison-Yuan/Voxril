@@ -11,9 +11,9 @@ source 支持：
   - 本地 .zip（内含 .pth，可附带 .index）
 
 产物（与训练产物保持同一目录结构，便于各页面扫描）：
-  <workspace>/experiments/<model_name>/<version>/checkpoints/<model>.pth
-  <workspace>/experiments/<model_name>/<version>/checkpoints/<*.index>   # 若提供
-  <workspace>/experiments/<model_name>/<version>/<model_name>.onnx       # 供直播模式使用
+  <workspace>/models/<model_name>/<version>/checkpoints/<model>.pth
+  <workspace>/models/<model_name>/<version>/checkpoints/<*.index>   # 若提供
+  <workspace>/models/<model_name>/<version>/<model_name>.onnx       # 供直播模式使用
 
 输出：
   `[IMPORT] ...` 进度行，最后一行 JSON：
@@ -199,7 +199,7 @@ def main() -> None:
 
             log("校验模型文件...")
             version_dir = detect_version_dir(pth)
-            checkpoints = workspace / "experiments" / model_name / version_dir / "checkpoints"
+            checkpoints = workspace / "models" / model_name / version_dir / "checkpoints"
             checkpoints.mkdir(parents=True, exist_ok=True)
 
             pth_dest = checkpoints / pth.name

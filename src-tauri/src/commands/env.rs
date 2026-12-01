@@ -363,11 +363,12 @@ pub async fn migrate_data_dir(
         return Err("目标目录不能位于当前数据目录内部（或反之）".to_string());
     }
 
-    if let Some(task) = state.active_heavy_task.lock().await.clone() {
-        return Err(format!("有任务正在运行（{task}），请结束后再迁移"));
-    }
+    // 直播单独给一条更明确的提示；其余任务（含 CPU 阶段）由调度器统一报告
     if *state.live_singing_phase.read().await != crate::state::LivePhase::Idle {
         return Err("直播修音引擎正在运行，请先下播再迁移".to_string());
+    }
+    if let Some(task) = state.tasks.busy_label().await {
+        return Err(format!("有任务正在运行（{task}），请结束后再迁移"));
     }
     if state.model_downloader.active_model().await.is_some() {
         return Err("模型正在下载，请下载完成后再迁移".to_string());
