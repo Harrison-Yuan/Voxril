@@ -17,6 +17,8 @@ export interface OutputItem {
   starred: boolean
   /** 已定稿：位于 outputs/final，不参与清理 */
   finalized: boolean
+  /** 生成时的完整参数快照（JSON）；历史成品为 null */
+  params_json: string | null
 }
 
 export interface FinalizeResponse {

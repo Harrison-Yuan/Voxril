@@ -104,6 +104,19 @@ pub(crate) async fn do_convert_voice_streaming(
     use std::path::Path;
     use chrono::Local;
 
+    // 参数快照：在字段被移进 Python 脚本前先固化，随成品一起入库，供日后对比不同参数
+    let params_snapshot = serde_json::json!({
+        "model": &request.model_name,
+        "transpose": request.transpose,
+        "f0_method": &request.f0_method,
+        "index_rate": request.index_rate,
+        "filter_radius": request.filter_radius,
+        "resample_sr": request.resample_sr,
+        "rms_mix_rate": request.rms_mix_rate,
+        "protect": request.protect,
+    })
+    .to_string();
+
     kill_orphan_multiprocessing();
 
     // Kill any zombie from a previously crashed / timed-out inference
@@ -440,6 +453,7 @@ sys.stdout.flush()
                 bytes,
                 starred: false,
                 finalized: false,
+                params_json: Some(params_snapshot),
             })
             .await
         {
@@ -555,7 +569,7 @@ pub async fn merge_audio(
     vocal_gain: f32,
     state: State<'_, AppState>,
 ) -> Result<MergeResponse, String> {
-    do_merge_audio(vocal_path, instrumental_path, vocal_gain, &state).await
+    do_merge_audio(vocal_path, instrumental_path, vocal_gain, None, &state).await
 }
 
 /// 混音执行体：独立合成与一键翻唱共用，产物同样登记进成品库。
@@ -563,11 +577,23 @@ pub(crate) async fn do_merge_audio(
     vocal_path: String,
     instrumental_path: String,
     vocal_gain: f32,
+    params_json: Option<String>,
     state: &State<'_, AppState>,
 ) -> Result<MergeResponse, String> {
     use std::path::Path;
     use std::process::{Command, Stdio};
     use chrono::Local;
+
+    // 独立合成时前端不会重复传参数：从人声成品的快照继承，保证混音作品同样可追溯
+    let params_json = match params_json {
+        Some(p) => Some(p),
+        None => state
+            .db
+            .list_outputs(None)
+            .await
+            .ok()
+            .and_then(|records| records.into_iter().find(|r| r.path == vocal_path).and_then(|r| r.params_json)),
+    };
 
     // 定位伴生 ffmpeg
     let ffmpeg = find_sidecar_ffmpeg(&state.project_root);
@@ -624,6 +650,7 @@ pub(crate) async fn do_merge_audio(
                 bytes,
                 starred: false,
                 finalized: false,
+                params_json,
             })
             .await
         {

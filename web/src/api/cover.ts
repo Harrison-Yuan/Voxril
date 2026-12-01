@@ -8,6 +8,14 @@ export interface CoverParams {
   f0_method: string
   /** 检索特征比例 */
   index_rate: number
+  /** 中值滤波半径：仅 Harvest 生效，>2 时启用音高平滑 */
+  filter_radius: number
+  /** 输出重采样率；0 表示跟随模型 */
+  resample_sr: number
+  /** 音量包络混合比例；1.0 表示不处理 */
+  rms_mix_rate: number
+  /** 辅音/静音保护；>=0.5 等同于关闭 */
+  protect: number
   /** 混音时人声增益（dB） */
   vocal_gain: number
 }
@@ -45,7 +53,23 @@ export const DEFAULT_COVER_PARAMS: CoverParams = {
   transpose: 0,
   f0_method: 'rmvpe',
   index_rate: 0.75,
+  filter_radius: 3,
+  resample_sr: 0,
+  rms_mix_rate: 1.0,
+  protect: 0.33,
   vocal_gain: 6,
+}
+
+export type CoverPresetKey = 'fast' | 'standard' | 'detail'
+
+/** 三档预设：只改转换相关参数，变调与音量保持用户当前值 */
+export const COVER_PARAM_PRESETS: Record<
+  CoverPresetKey,
+  Pick<CoverParams, 'f0_method' | 'index_rate' | 'filter_radius' | 'resample_sr' | 'rms_mix_rate' | 'protect'>
+> = {
+  fast: { f0_method: 'pm', index_rate: 0.5, filter_radius: 3, resample_sr: 0, rms_mix_rate: 1.0, protect: 0.33 },
+  standard: { f0_method: 'rmvpe', index_rate: 0.75, filter_radius: 3, resample_sr: 0, rms_mix_rate: 1.0, protect: 0.33 },
+  detail: { f0_method: 'rmvpe', index_rate: 0.9, filter_radius: 3, resample_sr: 0, rms_mix_rate: 1.0, protect: 0.33 },
 }
 
 export const coverApi = {

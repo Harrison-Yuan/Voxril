@@ -30,6 +30,8 @@ pub struct OutputItem {
     pub starred: bool,
     /// 已定稿：位于 `outputs/final`，不参与清理
     pub finalized: bool,
+    /// 生成时的完整参数快照（JSON）；历史成品为 null
+    pub params_json: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +78,7 @@ pub async fn list_outputs(state: State<'_, AppState>) -> Result<Vec<OutputItem>,
             duration_secs: wav_duration_secs(&path),
             starred: record.starred,
             finalized: record.finalized,
+            params_json: record.params_json,
         });
     }
     Ok(items)
@@ -139,6 +142,7 @@ pub async fn finalize_output(
             bytes,
             starred: record.starred,
             finalized: true,
+            params_json: record.params_json.clone(),
         })
         .await
         .map_err(|e| format!("更新成品索引失败：{}", e))?;
@@ -216,6 +220,7 @@ async fn import_unregistered(layout: &WorkspaceLayout, state: &State<'_, AppStat
                     bytes,
                     starred: false,
                     finalized: is_final,
+                    params_json: None,
                 })
                 .await
             {

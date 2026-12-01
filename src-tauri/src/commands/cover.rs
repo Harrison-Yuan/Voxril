@@ -27,8 +27,32 @@ pub struct CoverParams {
     pub f0_method: String,
     /// 检索特征比例。
     pub index_rate: f64,
+    /// 中值滤波半径：仅 Harvest 生效，>2 时启用音高平滑。
+    #[serde(default = "default_filter_radius")]
+    pub filter_radius: i32,
+    /// 输出重采样率；0 表示跟随模型。
+    #[serde(default)]
+    pub resample_sr: i32,
+    /// 音量包络混合比例；1.0 表示不处理。
+    #[serde(default = "default_rms_mix_rate")]
+    pub rms_mix_rate: f64,
+    /// 辅音/静音保护；>=0.5 等同于关闭保护。
+    #[serde(default = "default_protect")]
+    pub protect: f64,
     /// 混音时人声增益（dB）。
     pub vocal_gain: f32,
+}
+
+fn default_filter_radius() -> i32 {
+    3
+}
+
+fn default_rms_mix_rate() -> f64 {
+    1.0
+}
+
+fn default_protect() -> f64 {
+    0.33
 }
 
 impl Default for CoverParams {
@@ -37,6 +61,10 @@ impl Default for CoverParams {
             transpose: 0,
             f0_method: "rmvpe".to_string(),
             index_rate: 0.75,
+            filter_radius: default_filter_radius(),
+            resample_sr: 0,
+            rms_mix_rate: default_rms_mix_rate(),
+            protect: default_protect(),
             vocal_gain: 6.0,
         }
     }
@@ -216,10 +244,10 @@ async fn run_cover(
             transpose: params.transpose,
             f0_method: params.f0_method.clone(),
             index_rate: params.index_rate,
-            filter_radius: 3,
-            resample_sr: 0,
-            rms_mix_rate: 1.0,
-            protect: 0.33,
+            filter_radius: params.filter_radius,
+            resample_sr: params.resample_sr,
+            rms_mix_rate: params.rms_mix_rate,
+            protect: params.protect,
         },
         event_id.to_string(),
         COVER_EVENT,
@@ -235,10 +263,24 @@ async fn run_cover(
 
     // 3/3 混音
     emit_stage(app, event_id, "merge", 0, "正在合成翻唱作品...");
+    // 混音成品是用户最终拿到的那一份，参数快照随它一起入库
+    let params_snapshot = serde_json::json!({
+        "model": request.model_name.trim(),
+        "transpose": params.transpose,
+        "f0_method": params.f0_method,
+        "index_rate": params.index_rate,
+        "filter_radius": params.filter_radius,
+        "resample_sr": params.resample_sr,
+        "rms_mix_rate": params.rms_mix_rate,
+        "protect": params.protect,
+        "vocal_gain": params.vocal_gain,
+    })
+    .to_string();
     let merged = infer::do_merge_audio(
         converted.output_path,
         instrumental_path,
         params.vocal_gain,
+        Some(params_snapshot),
         state,
     )
     .await?;

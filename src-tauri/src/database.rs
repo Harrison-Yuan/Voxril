@@ -54,6 +54,8 @@ pub struct OutputRecord {
     pub starred: bool,
     /// 是否已定稿（移入 `outputs/final`，不再自动清理）。
     pub finalized: bool,
+    /// 生成时的完整参数快照（JSON）；历史成品或未知来源为 None。
+    pub params_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,7 +203,8 @@ impl Database {
                     created_at INTEGER NOT NULL,
                     bytes INTEGER NOT NULL,
                     starred INTEGER NOT NULL DEFAULT 0,
-                    finalized INTEGER NOT NULL DEFAULT 0
+                    finalized INTEGER NOT NULL DEFAULT 0,
+                    params_json TEXT
                 )",
                 [],
             )?;
@@ -224,6 +227,23 @@ impl Database {
                     "ALTER TABLE outputs ADD COLUMN finalized INTEGER NOT NULL DEFAULT 0",
                     [],
                 )?;
+            }
+
+            // 旧库迁移：outputs 追加 params_json 列（生成参数快照，用于日后对比）
+            let mut has_params_json = false;
+            {
+                let mut stmt = conn.prepare("PRAGMA table_info(outputs)")?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    let name: String = row.get(1)?;
+                    if name == "params_json" {
+                        has_params_json = true;
+                        break;
+                    }
+                }
+            }
+            if !has_params_json {
+                conn.execute("ALTER TABLE outputs ADD COLUMN params_json TEXT", [])?;
             }
 
             conn.execute(
@@ -617,8 +637,8 @@ impl Database {
     pub async fn upsert_output(&self, record: OutputRecord) -> Result<i64> {
         self.conn.call(move |conn| {
             let id: i64 = conn.query_row(
-                "INSERT INTO outputs (kind, path, song, voice, run_id, transpose, created_at, bytes, finalized)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO outputs (kind, path, song, voice, run_id, transpose, created_at, bytes, finalized, params_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(path) DO UPDATE SET
                      kind = excluded.kind,
                      song = excluded.song,
@@ -626,7 +646,8 @@ impl Database {
                      run_id = excluded.run_id,
                      transpose = excluded.transpose,
                      created_at = excluded.created_at,
-                     bytes = excluded.bytes
+                     bytes = excluded.bytes,
+                     params_json = COALESCE(excluded.params_json, params_json)
                  RETURNING id",
                 rusqlite::params![
                     record.kind,
@@ -638,6 +659,7 @@ impl Database {
                     record.created_at,
                     record.bytes,
                     record.finalized as i32,
+                    record.params_json,
                 ],
                 |row| row.get(0),
             )?;
@@ -651,10 +673,10 @@ impl Database {
     pub async fn list_outputs(&self, kind: Option<String>) -> Result<Vec<OutputRecord>> {
         self.conn.call(move |conn| {
             let sql = if kind.is_some() {
-                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized
+                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized, params_json
                  FROM outputs WHERE kind = ?1 ORDER BY created_at DESC"
             } else {
-                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized
+                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized, params_json
                  FROM outputs ORDER BY created_at DESC"
             };
 
@@ -680,7 +702,7 @@ impl Database {
     pub async fn get_output(&self, id: i64) -> Result<Option<OutputRecord>> {
         self.conn.call(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized
+                "SELECT id, kind, path, song, voice, run_id, transpose, created_at, bytes, starred, finalized, params_json
                  FROM outputs WHERE id = ?1",
             )?;
             match stmt.query_row([id], row_to_output) {
@@ -756,6 +778,7 @@ fn row_to_output(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutputRecord> {
         bytes: row.get(8)?,
         starred: row.get::<_, i32>(9)? != 0,
         finalized: row.get::<_, i32>(10)? != 0,
+        params_json: row.get(11)?,
     })
 }
 
@@ -892,6 +915,7 @@ mod tests {
             bytes: 2048,
             starred: false,
             finalized: false,
+            params_json: Some(r#"{"index_rate":0.75,"protect":0.33}"#.to_string()),
         };
 
         let id = db.upsert_output(record.clone()).await.unwrap();
@@ -908,6 +932,10 @@ mod tests {
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0].bytes, 4096);
         assert!(outputs[0].starred);
+        assert_eq!(
+            outputs[0].params_json.as_deref(),
+            Some(r#"{"index_rate":0.75,"protect":0.33}"#)
+        );
 
         db.delete_output_by_path("/tmp/out/vocal_v1.wav".to_string())
             .await

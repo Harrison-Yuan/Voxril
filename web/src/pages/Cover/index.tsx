@@ -1,13 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Col, Drawer, Empty, Progress, Row, Select, Slider, Spin, Steps, Tag, message } from 'antd'
-import { AudioOutlined, CustomerServiceOutlined, PlayCircleOutlined, ReloadOutlined, SettingOutlined, SoundOutlined, StopOutlined, ThunderboltOutlined, UploadOutlined } from '@ant-design/icons'
+import { Alert, Button, Col, Collapse, Drawer, Empty, Progress, Row, Select, Slider, Spin, Steps, Tag, Tooltip, message } from 'antd'
+import {
+  AudioOutlined,
+  CustomerServiceOutlined,
+  PlayCircleOutlined,
+  QuestionCircleOutlined,
+  ReloadOutlined,
+  SettingOutlined,
+  SoundOutlined,
+  StopOutlined,
+  ThunderboltOutlined,
+  UploadOutlined,
+} from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { open } from '@tauri-apps/plugin-dialog'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import LogViewer from '../../components/LogViewer'
 import { OutputLibrary } from '../../components/OutputLibrary'
-import { coverApi, DEFAULT_COVER_PARAMS } from '@/api/cover'
-import type { CoverParams, CoverVoice } from '@/api/cover'
+import { COVER_PARAM_PRESETS, coverApi, DEFAULT_COVER_PARAMS } from '@/api/cover'
+import type { CoverParams, CoverPresetKey, CoverVoice } from '@/api/cover'
 import { useCoverStore, type CoverStage } from '@/store/coverStore'
 import { useI18n } from '@/i18n'
 
@@ -33,6 +44,18 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 function formatDate(secs: number): string {
   if (!secs) return ''
   return new Date(secs * 1000).toLocaleDateString()
+}
+
+/** 参数标题 + 一行解释：默认值是什么、什么时候才需要改 */
+function ParamLabel({ text, tip }: { text: string; tip: string }) {
+  return (
+    <div style={{ ...lbl, display: 'flex', alignItems: 'center', gap: 4 }}>
+      {text}
+      <Tooltip title={tip}>
+        <QuestionCircleOutlined style={{ fontSize: 12, cursor: 'help', color: 'var(--color-text-tertiary)' }} />
+      </Tooltip>
+    </div>
+  )
 }
 
 export default function CoverPage() {
@@ -116,6 +139,10 @@ export default function CoverPage() {
   const closeSettings = () => {
     setSettingsOpen(false)
     if (selected) coverApi.saveParams(selected, params).catch(() => {})
+  }
+
+  const applyPreset = (key: CoverPresetKey) => {
+    setParams((p) => ({ ...p, ...COVER_PARAM_PRESETS[key] }))
   }
 
   const handleGenerate = async () => {
@@ -321,11 +348,22 @@ export default function CoverPage() {
       <Drawer title={selectedVoice ? t('cover.settings_with_voice', { voice: selectedVoice.voice }) : t('cover.settings')} open={settingsOpen} onClose={closeSettings} width={380} destroyOnClose>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
           <div>
-            <div style={lbl}>{t('cover.transpose', { value: params.transpose })}</div>
+            <div style={lbl}>{t('cover.presets')}</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {(['fast', 'standard', 'detail'] as CoverPresetKey[]).map((key) => (
+                <Button key={key} size="small" onClick={() => applyPreset(key)}>
+                  {t(`cover.preset_${key}`)}
+                </Button>
+              ))}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 8, lineHeight: 1.6 }}>{t('cover.preset_hint')}</div>
+          </div>
+          <div>
+            <ParamLabel text={t('cover.transpose', { value: params.transpose })} tip={t('cover.tip_transpose')} />
             <Slider min={-12} max={12} step={1} value={params.transpose} marks={{ '-12': '-12', 0: '0', 12: '+12' }} onChange={(v) => setParams((p) => ({ ...p, transpose: v }))} />
           </div>
           <div>
-            <div style={lbl}>{t('cover.f0_method')}</div>
+            <ParamLabel text={t('cover.f0_method')} tip={t('cover.tip_f0')} />
             <Select
               value={params.f0_method}
               style={{ width: '100%' }}
@@ -338,13 +376,46 @@ export default function CoverPage() {
             />
           </div>
           <div>
-            <div style={lbl}>{t('cover.index_rate', { value: params.index_rate })}</div>
+            <ParamLabel text={t('cover.index_rate', { value: params.index_rate })} tip={t('cover.tip_index_rate')} />
             <Slider min={0} max={1} step={0.05} value={params.index_rate} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} onChange={(v) => setParams((p) => ({ ...p, index_rate: v }))} />
           </div>
           <div>
-            <div style={lbl}>{t('cover.vocal_gain', { value: params.vocal_gain })}</div>
+            <ParamLabel text={t('cover.vocal_gain', { value: params.vocal_gain })} tip={t('cover.tip_vocal_gain')} />
             <Slider min={-6} max={12} step={1} value={params.vocal_gain} marks={{ 0: '0', 6: '+6', 12: '+12' }} onChange={(v) => setParams((p) => ({ ...p, vocal_gain: v }))} />
           </div>
+          <Collapse ghost>
+            <Collapse.Panel header={t('cover.advanced_params')} key="advanced">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div>
+                  <ParamLabel text={t('cover.filter_radius', { value: params.filter_radius })} tip={t('cover.tip_filter_radius')} />
+                  <Slider min={0} max={7} step={1} value={params.filter_radius} marks={{ 0: '0', 3: '3', 7: '7' }} onChange={(v) => setParams((p) => ({ ...p, filter_radius: v }))} />
+                </div>
+                <div>
+                  <ParamLabel text={t('cover.rms_mix_rate', { value: params.rms_mix_rate.toFixed(2) })} tip={t('cover.tip_rms_mix_rate')} />
+                  <Slider min={0} max={1} step={0.05} value={params.rms_mix_rate} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} onChange={(v) => setParams((p) => ({ ...p, rms_mix_rate: v }))} />
+                </div>
+                <div>
+                  <ParamLabel text={t('cover.protect', { value: params.protect.toFixed(2) })} tip={t('cover.tip_protect')} />
+                  <Slider min={0} max={0.49} step={0.01} value={params.protect} marks={{ 0: '0', 0.33: '0.33', 0.49: '0.49' }} onChange={(v) => setParams((p) => ({ ...p, protect: v }))} />
+                </div>
+                <div>
+                  <ParamLabel text={t('cover.resample_sr')} tip={t('cover.tip_resample_sr')} />
+                  <Select
+                    value={params.resample_sr}
+                    style={{ width: '100%' }}
+                    onChange={(v) => setParams((p) => ({ ...p, resample_sr: v }))}
+                    options={[
+                      { value: 0, label: t('cover.resample_follow_model') },
+                      { value: 32000, label: '32 kHz' },
+                      { value: 40000, label: '40 kHz' },
+                      { value: 44100, label: '44.1 kHz' },
+                      { value: 48000, label: '48 kHz' },
+                    ]}
+                  />
+                </div>
+              </div>
+            </Collapse.Panel>
+          </Collapse>
           <Button onClick={() => setParams(DEFAULT_COVER_PARAMS)}>{t('cover.reset_params')}</Button>
           <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>{t('cover.params_saved_hint', { voice: selectedVoice?.voice || t('cover.current_voice') })}</div>
         </div>

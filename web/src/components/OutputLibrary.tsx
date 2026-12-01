@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Modal, Spin, Tag, message } from 'antd'
+import { Button, Modal, Popover, Spin, Tag, message } from 'antd'
 import { AppstoreOutlined, PlayCircleOutlined, CheckCircleOutlined, DeleteOutlined, StarOutlined, StarFilled, ReloadOutlined } from '@ant-design/icons'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { outputsApi } from '@/api/outputs'
@@ -9,6 +9,47 @@ import { useI18n } from '@/i18n'
 
 function SectionHeader({ children }: { children: React.ReactNode }) {
   return <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--color-border-subtle)', fontSize: 13, fontWeight: 600 }}>{children}</div>
+}
+
+type Translate = (key: string) => string
+
+/** 把参数快照 JSON 转成「标签 + 值」列表；无法解析时返回空数组。 */
+function parseParamSnapshot(json: string | null, t: Translate): { label: string; value: string }[] {
+  if (!json) return []
+  try {
+    const p = JSON.parse(json) as Record<string, unknown>
+    const f0Labels: Record<string, string> = {
+      rmvpe: 'infer.f0_rmvpe',
+      harvest: 'infer.f0_harvest',
+      pm: 'infer.f0_pm',
+    }
+    const num = (v: unknown, digits?: number) => {
+      if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
+      if (digits === undefined) return String(v)
+      return v.toFixed(digits)
+    }
+    const rows: { label: string; value: string }[] = []
+    if (typeof p.model === 'string' && p.model) rows.push({ label: t('infer.model'), value: p.model })
+    if (typeof p.transpose === 'number') {
+      rows.push({ label: t('infer.transpose'), value: p.transpose > 0 ? `+${p.transpose}` : String(p.transpose) })
+    }
+    if (typeof p.f0_method === 'string') {
+      rows.push({ label: t('infer.f0_method'), value: f0Labels[p.f0_method] ? t(f0Labels[p.f0_method]) : p.f0_method })
+    }
+    if (typeof p.index_rate === 'number') rows.push({ label: t('infer.index_rate'), value: num(p.index_rate, 2) })
+    if (typeof p.filter_radius === 'number') rows.push({ label: t('infer.filter_radius'), value: num(p.filter_radius) })
+    if (typeof p.rms_mix_rate === 'number') rows.push({ label: t('infer.rms_mix'), value: num(p.rms_mix_rate, 2) })
+    if (typeof p.protect === 'number') rows.push({ label: t('infer.protect'), value: num(p.protect, 2) })
+    if (typeof p.resample_sr === 'number') {
+      rows.push({ label: t('infer.resample_sr'), value: p.resample_sr === 0 ? t('infer.resample_follow_model') : `${p.resample_sr} Hz` })
+    }
+    if (typeof p.vocal_gain === 'number') {
+      rows.push({ label: t('infer.vocal_gain'), value: `${p.vocal_gain > 0 ? '+' : ''}${num(p.vocal_gain)} dB` })
+    }
+    return rows
+  } catch {
+    return []
+  }
 }
 
 interface OutputLibraryProps {
@@ -116,9 +157,7 @@ export function OutputLibrary({ refreshToken, title, onlyWorks = false }: Output
         {loading && visibleItems.length === 0 ? (
           <Spin size="small" />
         ) : visibleItems.length === 0 ? (
-          <div style={{ fontSize: 13, color: 'var(--color-text-tertiary)' }}>
-            {onlyWorks ? t('library.empty_works') : t('library.empty_outputs')}
-          </div>
+          <div style={{ fontSize: 13, color: 'var(--color-text-tertiary)' }}>{onlyWorks ? t('library.empty_works') : t('library.empty_outputs')}</div>
         ) : (
           groups.map((group) => (
             <div key={group.runId} style={{ marginBottom: 16 }}>
@@ -146,6 +185,23 @@ export function OutputLibrary({ refreshToken, title, onlyWorks = false }: Output
                       <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
                         {formatDuration(item.duration_secs)} · key{item.transpose >= 0 ? `+${item.transpose}` : item.transpose} · {formatBytes(item.bytes)}
                         {item.finalized ? t('library.finalized_tag') : ''}
+                        {item.params_json && (
+                          <Popover
+                            title={t('library.params_title')}
+                            content={
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, maxWidth: 320 }}>
+                                {parseParamSnapshot(item.params_json, t).map((row) => (
+                                  <div key={row.label} style={{ display: 'flex', gap: 12, justifyContent: 'space-between' }}>
+                                    <span style={{ color: 'var(--color-text-tertiary)' }}>{row.label}</span>
+                                    <span style={{ wordBreak: 'break-all', textAlign: 'right' }}>{row.value}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            }
+                          >
+                            <span style={{ marginLeft: 8, color: 'var(--color-primary-hover)', cursor: 'pointer' }}>{t('library.params')}</span>
+                          </Popover>
+                        )}
                       </div>
                     </div>
                     <Button size="small" type="text" icon={<PlayCircleOutlined />} onClick={() => setPlaying(playing === item.path ? null : item.path)} />
