@@ -7,7 +7,6 @@ export interface SeparateRequest {
   input_path: string
   /** 自定义输出根目录；留空则由后端使用工作区数据集目录 */
   output_dir?: string
-  agg: number
   format: string
 }
 

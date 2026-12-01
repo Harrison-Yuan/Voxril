@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Form, Input, Select, Slider, Button, Progress, Row, Col, Alert, message, Space } from 'antd'
+import { Form, Input, Select, Button, Progress, Row, Col, Alert, message, Space } from 'antd'
 import { ScissorOutlined, FolderOpenOutlined, FileOutlined, CheckCircleOutlined, WarningOutlined, MergeOutlined, StopOutlined } from '@ant-design/icons'
 import { Link, useNavigate } from 'react-router-dom'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -38,7 +38,6 @@ export default function UVRPage() {
   const [form] = Form.useForm()
   const [selectedSongPath, setSelectedSongPath] = useState('')
   const [datasetsRoot, setDatasetsRoot] = useState('')
-  const [aggValue, setAggValue] = useState(10)
 
   const loading = useUvrStore((s) => s.loading)
   const log = useUvrStore((s) => s.log)
@@ -92,7 +91,6 @@ export default function UVRPage() {
       model_name: v.model_name,
       input_path: v.inputPath,
       output_dir: v.outputDir || undefined,
-      agg: v.agg,
       format: v.format,
     })
   }
@@ -124,7 +122,7 @@ export default function UVRPage() {
           <div className="ant-card" style={{ padding: 0 }}>
             <CardHeader title={t('uvr.input_config')} />
             <div style={{ padding: 20 }}>
-              <Form form={form} layout="vertical" initialValues={{ format: 'flac', agg: 10, model_name: 'model_bs_roformer_ep_317_sdr_12.9755.ckpt' }}>
+              <Form form={form} layout="vertical" initialValues={{ format: 'flac', model_name: 'model_bs_roformer_ep_317_sdr_12.9755.ckpt' }}>
                 <Form.Item label={t('uvr.model')} name="model_name" tooltip={t('uvr.model_tooltip')}>
                   <Select
                     options={UVR_MODELS.map((m) => ({
@@ -174,24 +172,15 @@ export default function UVRPage() {
                     }
                   />
                 </Form.Item>
-                <Row gutter={16}>
-                  <Col span={12}>
-                    <Form.Item label={t('uvr.output_format')} name="format">
-                      <Select
-                        options={[
-                          { value: 'wav', label: 'WAV' },
-                          { value: 'flac', label: 'FLAC' },
-                          { value: 'mp3', label: 'MP3' },
-                        ]}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label={t('uvr.agg_label', { value: aggValue })} name="agg">
-                      <Slider min={0} max={20} step={1} marks={{ 0: t('uvr.agg_mild'), 10: t('uvr.agg_default'), 20: t('uvr.agg_aggressive') }} onChange={setAggValue} />
-                    </Form.Item>
-                  </Col>
-                </Row>
+                <Form.Item label={t('uvr.output_format')} name="format">
+                  <Select
+                    options={[
+                      { value: 'wav', label: 'WAV' },
+                      { value: 'flac', label: 'FLAC' },
+                      { value: 'mp3', label: 'MP3' },
+                    ]}
+                  />
+                </Form.Item>
               </Form>
             </div>
           </div>

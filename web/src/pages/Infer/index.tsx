@@ -258,7 +258,7 @@ export default function InferPage() {
               </span>
             ),
             children: (
-              <Form form={s.mergeForm} layout="vertical" initialValues={{ vocalGain: 6 }}>
+              <Form form={s.mergeForm} layout="vertical" initialValues={{ vocalGain: 0 }}>
                 <Row gutter={16}>
                   <Col span={12}>
                     <Form.Item label={t('infer.new_vocal')} name="vocalPath">
@@ -297,7 +297,7 @@ export default function InferPage() {
                 <Row gutter={16}>
                   <Col span={12}>
                     <Form.Item label={t('infer.vocal_gain')} name="vocalGain">
-                      <Slider min={-6} max={12} step={1} marks={{ 0: '0dB', 3: '+3', 6: '+6', 12: '+12' }} />
+                      <Slider min={-6} max={6} step={1} marks={{ '-6': '-6', 0: '0dB', 3: '+3', 6: '+6' }} />
                     </Form.Item>
                   </Col>
                 </Row>

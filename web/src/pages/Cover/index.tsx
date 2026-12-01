@@ -381,7 +381,7 @@ export default function CoverPage() {
           </div>
           <div>
             <ParamLabel text={t('cover.vocal_gain', { value: params.vocal_gain })} tip={t('cover.tip_vocal_gain')} />
-            <Slider min={-6} max={12} step={1} value={params.vocal_gain} marks={{ 0: '0', 6: '+6', 12: '+12' }} onChange={(v) => setParams((p) => ({ ...p, vocal_gain: v }))} />
+            <Slider min={-6} max={6} step={1} value={params.vocal_gain} marks={{ '-6': '-6', 0: '0', 3: '+3', 6: '+6' }} onChange={(v) => setParams((p) => ({ ...p, vocal_gain: v }))} />
           </div>
           <Collapse ghost>
             <Collapse.Panel header={t('cover.advanced_params')} key="advanced">

@@ -15,7 +15,6 @@ pub struct SeparateRequest {
     /// 自定义输出根目录；留空则使用工作区数据集目录。
     #[serde(default)]
     pub output_dir: Option<String>,
-    pub agg: i32,
     pub format: String,
 }
 

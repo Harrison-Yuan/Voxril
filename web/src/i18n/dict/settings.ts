@@ -97,7 +97,6 @@ export const settings = {
     // ── 标点随语言：冒号/分号写进文案，不在代码里硬拼全角符号 ──
     'settings.migrate_failed_detail': '迁移失败：{err}',
     'settings.list_sep': '；',
-    'uvr.agg_label': '激进程度：{value}',
 
     // ── 关于对话框：版本与运行环境 ──
     'about.details': '版本信息',
@@ -225,7 +224,6 @@ export const settings = {
     // ── Language-specific punctuation: kept in the copy, not concatenated in code ──
     'settings.migrate_failed_detail': 'Migration failed: {err}',
     'settings.list_sep': '; ',
-    'uvr.agg_label': 'Aggression: {value}',
 
     // ── About dialog: version & runtime info ──
     'about.details': 'Version Info',

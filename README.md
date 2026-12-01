@@ -191,7 +191,7 @@ Open this only when you're curious — the defaults work for almost everyone.
 | 变调（半音） | Pitch shift applied to the song | `0` same gender, `-12` female→male, `+12` male→female |
 | 音高提取算法 | How pitch is tracked | `RMVPE`; `Harvest` for low voices, `PM` for speed |
 | 检索特征比例 | How strongly the voice sticks to the trained timbre | `0.75`; lower if unstable, higher for a closer match |
-| 人声音量 (dB) | Vocal level against the instrumental | `+6` |
+| 人声音量 (dB) | Vocal level against the instrumental; `0` restores the original mix balance | `0`; raise it if the vocal sits too low — the limiter at the end of the chain keeps it from clipping |
 
 The drawer saves these per voice, so every later cover with that voice reuses them.
 
@@ -202,7 +202,6 @@ The drawer saves these per voice, so every later cover with that voice reuses th
 | 分离模型 | Which separation model to use | `BS-RoFormer` for general use; the MDX-Net variants isolate lead vocals or strip backing harmonies |
 | 音频来源 | A single song or a whole folder | Single song for a quick test |
 | 输出文件夹 / 格式 | Where and in what format to write results | Default folder; FLAC (lossless) |
-| 激进度 | How aggressively the model removes bleed | 10 |
 
 ### 模型训练 (Train)
 

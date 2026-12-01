@@ -57,7 +57,8 @@ export const DEFAULT_COVER_PARAMS: CoverParams = {
   resample_sr: 0,
   rms_mix_rate: 1.0,
   protect: 0.33,
-  vocal_gain: 6,
+  // 0 dB = 还原分离时原曲的人声/伴奏比例；混音链尾已带限幅，往上加不会破音
+  vocal_gain: 0,
 }
 
 export type CoverPresetKey = 'fast' | 'standard' | 'detail'

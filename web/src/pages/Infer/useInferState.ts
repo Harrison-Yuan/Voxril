@@ -151,7 +151,7 @@ export function useInferState() {
     if (!v.instrumentalPath) { message.warning(t('infer.accompaniment_required')); return }
     setMergeLoading(true); setMergeOutputPath('')
     try {
-      const result = await inferApi.mergeAudio(String(v.vocalPath), String(v.instrumentalPath), v.vocalGain ?? 6)
+      const result = await inferApi.mergeAudio(String(v.vocalPath), String(v.instrumentalPath), v.vocalGain ?? 0)
       if (result.ok && result.output_path) { setMergeOutputPath(result.output_path); message.success(t('infer.merge_success')) }
       else { message.error(result.message || t('infer.merge_failed')) }
     } catch (e) { message.error(t('infer.merge_failed_detail', { detail: String(e) })) }
