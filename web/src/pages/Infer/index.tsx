@@ -121,41 +121,40 @@ export default function InferPage() {
                 <Form.Item label={t('infer.index_rate_label', { value: s.fv.indexRate ?? 0.75 })} name="indexRate" tooltip={t('cover.tip_index_rate')}>
                   <Slider min={0} max={1} step={0.05} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} />
                 </Form.Item>
-                <Collapse
-                  bordered={false}
-                  style={{ background: 'transparent' }}
-                  items={[
-                    {
-                      key: 'advanced',
-                      forceRender: true,
-                      label: t('infer.advanced_params'),
-                      children: (
-                        <>
-                          <Form.Item label={t('infer.filter_radius_label', { value: s.fv.filterRadius ?? 3 })} name="filterRadius" tooltip={t('cover.tip_filter_radius')}>
-                            <Slider min={0} max={7} step={1} marks={{ 0: '0', 3: '3', 7: '7' }} />
-                          </Form.Item>
-                          <Form.Item label={t('infer.rms_mix_label', { value: (s.fv.rmsMixRate ?? 1).toFixed(2) })} name="rmsMixRate" tooltip={t('cover.tip_rms_mix_rate')}>
-                            <Slider min={0} max={1} step={0.05} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} />
-                          </Form.Item>
-                          <Form.Item label={t('infer.protect_label', { value: (s.fv.protect ?? 0.33).toFixed(2) })} name="protect" tooltip={t('cover.tip_protect')}>
-                            <Slider min={0} max={0.49} step={0.01} marks={{ 0: '0', 0.33: '0.33', 0.49: '0.49' }} />
-                          </Form.Item>
-                          <Form.Item label={t('infer.resample_sr_label')} name="resampleSr" tooltip={t('cover.tip_resample_sr')}>
-                            <Select
-                              options={[
-                                { value: 0, label: t('infer.resample_follow_model') },
-                                { value: 32000, label: '32 kHz' },
-                                { value: 40000, label: '40 kHz' },
-                                { value: 44100, label: '44.1 kHz' },
-                                { value: 48000, label: '48 kHz' },
-                              ]}
-                            />
-                          </Form.Item>
-                        </>
-                      ),
-                    },
-                  ]}
-                />
+                <div style={{ marginTop: 4, marginBottom: 12 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{t('infer.advanced_params')}</div>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 4, lineHeight: 1.6 }}>{t('infer.advanced_hint')}</div>
+                </div>
+                <Row gutter={16}>
+                  <Col span={12}>
+                    <Form.Item label={t('infer.filter_radius_label', { value: s.fv.filterRadius ?? 3 })} name="filterRadius" tooltip={t('cover.tip_filter_radius')}>
+                      <Slider min={0} max={7} step={1} marks={{ 0: '0', 3: '3', 7: '7' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label={t('infer.resample_sr_label')} name="resampleSr" tooltip={t('cover.tip_resample_sr')}>
+                      <Select
+                        options={[
+                          { value: 0, label: t('infer.resample_follow_model') },
+                          { value: 32000, label: '32 kHz' },
+                          { value: 40000, label: '40 kHz' },
+                          { value: 44100, label: '44.1 kHz' },
+                          { value: 48000, label: '48 kHz' },
+                        ]}
+                      />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label={t('infer.rms_mix_label', { value: (s.fv.rmsMixRate ?? 1).toFixed(2) })} name="rmsMixRate" tooltip={t('cover.tip_rms_mix_rate')}>
+                      <Slider min={0} max={1} step={0.05} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label={t('infer.protect_label', { value: (s.fv.protect ?? 0.33).toFixed(2) })} name="protect" tooltip={t('cover.tip_protect')}>
+                      <Slider min={0} max={0.49} step={0.01} marks={{ 0: '0', 0.33: '0.33', 0.49: '0.49' }} />
+                    </Form.Item>
+                  </Col>
+                </Row>
                 <Row gutter={12}>
                   <Col flex="auto">
                     <Button type="primary" size="large" icon={<SoundOutlined />} loading={s.loading} onClick={s.handleConvert} block style={{ height: 44, fontSize: 14, fontWeight: 600 }}>

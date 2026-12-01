@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Col, Collapse, Drawer, Empty, Progress, Row, Select, Slider, Spin, Steps, Tag, Tooltip, message } from 'antd'
+import { Alert, Button, Col, Collapse, Drawer, Empty, Progress, Row, Segmented, Select, Slider, Spin, Steps, Tag, Tooltip, message } from 'antd'
 import {
   AudioOutlined,
   CustomerServiceOutlined,
@@ -55,6 +55,29 @@ function ParamLabel({ text, tip }: { text: string; tip: string }) {
         <QuestionCircleOutlined style={{ fontSize: 12, cursor: 'help', color: 'var(--color-text-tertiary)' }} />
       </Tooltip>
     </div>
+  )
+}
+
+const F0_LABEL_KEYS: Record<string, string> = {
+  rmvpe: 'cover.f0_rmvpe',
+  harvest: 'cover.f0_harvest',
+  pm: 'cover.f0_pm',
+}
+
+/** 当前参数是否正好等于某个预设；手动改过就显示「自定义」。 */
+function matchPreset(p: CoverParams): CoverPresetKey | 'custom' {
+  return (
+    (['fast', 'standard', 'detail'] as CoverPresetKey[]).find((key) => {
+      const preset = COVER_PARAM_PRESETS[key]
+      return (
+        p.f0_method === preset.f0_method &&
+        Math.abs(p.index_rate - preset.index_rate) < 1e-9 &&
+        p.filter_radius === preset.filter_radius &&
+        p.resample_sr === preset.resample_sr &&
+        Math.abs(p.rms_mix_rate - preset.rms_mix_rate) < 1e-9 &&
+        Math.abs(p.protect - preset.protect) < 1e-9
+      )
+    }) ?? 'custom'
   )
 }
 
@@ -144,6 +167,8 @@ export default function CoverPage() {
   const applyPreset = (key: CoverPresetKey) => {
     setParams((p) => ({ ...p, ...COVER_PARAM_PRESETS[key] }))
   }
+
+  const activePreset = matchPreset(params)
 
   const handleGenerate = async () => {
     if (!selectedVoice) {
@@ -349,73 +374,101 @@ export default function CoverPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
           <div>
             <div style={lbl}>{t('cover.presets')}</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {(['fast', 'standard', 'detail'] as CoverPresetKey[]).map((key) => (
-                <Button key={key} size="small" onClick={() => applyPreset(key)}>
-                  {t(`cover.preset_${key}`)}
-                </Button>
-              ))}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 8, lineHeight: 1.6 }}>{t('cover.preset_hint')}</div>
+            <Segmented
+              block
+              value={activePreset}
+              onChange={(v) => {
+                if (v !== 'custom') applyPreset(v as CoverPresetKey)
+              }}
+              options={[
+                { label: t('cover.preset_fast'), value: 'fast' },
+                { label: t('cover.preset_standard'), value: 'standard' },
+                { label: t('cover.preset_detail'), value: 'detail' },
+                { label: t('cover.preset_custom'), value: 'custom', disabled: true },
+              ]}
+            />
+            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 8, lineHeight: 1.6 }}>{t(`cover.preset_${activePreset}_desc`)}</div>
           </div>
           <div>
             <ParamLabel text={t('cover.transpose', { value: params.transpose })} tip={t('cover.tip_transpose')} />
             <Slider min={-12} max={12} step={1} value={params.transpose} marks={{ '-12': '-12', 0: '0', 12: '+12' }} onChange={(v) => setParams((p) => ({ ...p, transpose: v }))} />
           </div>
           <div>
-            <ParamLabel text={t('cover.f0_method')} tip={t('cover.tip_f0')} />
-            <Select
-              value={params.f0_method}
-              style={{ width: '100%' }}
-              onChange={(v) => setParams((p) => ({ ...p, f0_method: v }))}
-              options={[
-                { value: 'rmvpe', label: t('cover.f0_rmvpe') },
-                { value: 'harvest', label: t('cover.f0_harvest') },
-                { value: 'pm', label: t('cover.f0_pm') },
-              ]}
-            />
-          </div>
-          <div>
-            <ParamLabel text={t('cover.index_rate', { value: params.index_rate })} tip={t('cover.tip_index_rate')} />
-            <Slider min={0} max={1} step={0.05} value={params.index_rate} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} onChange={(v) => setParams((p) => ({ ...p, index_rate: v }))} />
-          </div>
-          <div>
             <ParamLabel text={t('cover.vocal_gain', { value: params.vocal_gain })} tip={t('cover.tip_vocal_gain')} />
             <Slider min={-6} max={6} step={1} value={params.vocal_gain} marks={{ '-6': '-6', 0: '0', 3: '+3', 6: '+6' }} onChange={(v) => setParams((p) => ({ ...p, vocal_gain: v }))} />
           </div>
-          <Collapse ghost>
-            <Collapse.Panel header={t('cover.advanced_params')} key="advanced">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-                <div>
-                  <ParamLabel text={t('cover.filter_radius', { value: params.filter_radius })} tip={t('cover.tip_filter_radius')} />
-                  <Slider min={0} max={7} step={1} value={params.filter_radius} marks={{ 0: '0', 3: '3', 7: '7' }} onChange={(v) => setParams((p) => ({ ...p, filter_radius: v }))} />
-                </div>
-                <div>
-                  <ParamLabel text={t('cover.rms_mix_rate', { value: params.rms_mix_rate.toFixed(2) })} tip={t('cover.tip_rms_mix_rate')} />
-                  <Slider min={0} max={1} step={0.05} value={params.rms_mix_rate} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} onChange={(v) => setParams((p) => ({ ...p, rms_mix_rate: v }))} />
-                </div>
-                <div>
-                  <ParamLabel text={t('cover.protect', { value: params.protect.toFixed(2) })} tip={t('cover.tip_protect')} />
-                  <Slider min={0} max={0.49} step={0.01} value={params.protect} marks={{ 0: '0', 0.33: '0.33', 0.49: '0.49' }} onChange={(v) => setParams((p) => ({ ...p, protect: v }))} />
-                </div>
-                <div>
-                  <ParamLabel text={t('cover.resample_sr')} tip={t('cover.tip_resample_sr')} />
-                  <Select
-                    value={params.resample_sr}
-                    style={{ width: '100%' }}
-                    onChange={(v) => setParams((p) => ({ ...p, resample_sr: v }))}
-                    options={[
-                      { value: 0, label: t('cover.resample_follow_model') },
-                      { value: 32000, label: '32 kHz' },
-                      { value: 40000, label: '40 kHz' },
-                      { value: 44100, label: '44.1 kHz' },
-                      { value: 48000, label: '48 kHz' },
-                    ]}
-                  />
-                </div>
-              </div>
-            </Collapse.Panel>
-          </Collapse>
+          <Collapse
+            ghost
+            items={[
+              {
+                key: 'advanced',
+                label: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontWeight: 600 }}>{t('cover.advanced_params')}</span>
+                      <Tag style={{ marginInlineEnd: 0, fontSize: 10 }}>{t('cover.advanced_badge')}</Tag>
+                    </span>
+                    <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--color-text-tertiary)' }}>
+                      {t('cover.advanced_summary', {
+                        f0: t(F0_LABEL_KEYS[params.f0_method] ?? params.f0_method),
+                        index: params.index_rate.toFixed(2),
+                      })}
+                    </span>
+                  </div>
+                ),
+                children: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                    <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>{t('cover.advanced_hint')}</div>
+                    <div>
+                      <ParamLabel text={t('cover.f0_method')} tip={t('cover.tip_f0')} />
+                      <Select
+                        value={params.f0_method}
+                        style={{ width: '100%' }}
+                        onChange={(v) => setParams((p) => ({ ...p, f0_method: v }))}
+                        options={[
+                          { value: 'rmvpe', label: t('cover.f0_rmvpe') },
+                          { value: 'harvest', label: t('cover.f0_harvest') },
+                          { value: 'pm', label: t('cover.f0_pm') },
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <ParamLabel text={t('cover.index_rate', { value: params.index_rate })} tip={t('cover.tip_index_rate')} />
+                      <Slider min={0} max={1} step={0.05} value={params.index_rate} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} onChange={(v) => setParams((p) => ({ ...p, index_rate: v }))} />
+                    </div>
+                    <div style={{ height: 1, background: 'var(--color-border-subtle)' }} />
+                    <div>
+                      <ParamLabel text={t('cover.filter_radius', { value: params.filter_radius })} tip={t('cover.tip_filter_radius')} />
+                      <Slider min={0} max={7} step={1} value={params.filter_radius} marks={{ 0: '0', 3: '3', 7: '7' }} onChange={(v) => setParams((p) => ({ ...p, filter_radius: v }))} />
+                    </div>
+                    <div>
+                      <ParamLabel text={t('cover.rms_mix_rate', { value: params.rms_mix_rate.toFixed(2) })} tip={t('cover.tip_rms_mix_rate')} />
+                      <Slider min={0} max={1} step={0.05} value={params.rms_mix_rate} marks={{ 0: '0', 0.5: '0.5', 1: '1' }} onChange={(v) => setParams((p) => ({ ...p, rms_mix_rate: v }))} />
+                    </div>
+                    <div>
+                      <ParamLabel text={t('cover.protect', { value: params.protect.toFixed(2) })} tip={t('cover.tip_protect')} />
+                      <Slider min={0} max={0.49} step={0.01} value={params.protect} marks={{ 0: '0', 0.33: '0.33', 0.49: '0.49' }} onChange={(v) => setParams((p) => ({ ...p, protect: v }))} />
+                    </div>
+                    <div>
+                      <ParamLabel text={t('cover.resample_sr')} tip={t('cover.tip_resample_sr')} />
+                      <Select
+                        value={params.resample_sr}
+                        style={{ width: '100%' }}
+                        onChange={(v) => setParams((p) => ({ ...p, resample_sr: v }))}
+                        options={[
+                          { value: 0, label: t('cover.resample_follow_model') },
+                          { value: 32000, label: '32 kHz' },
+                          { value: 40000, label: '40 kHz' },
+                          { value: 44100, label: '44.1 kHz' },
+                          { value: 48000, label: '48 kHz' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                ),
+              },
+            ]}
+          />
           <Button onClick={() => setParams(DEFAULT_COVER_PARAMS)}>{t('cover.reset_params')}</Button>
           <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', lineHeight: 1.6 }}>{t('cover.params_saved_hint', { voice: selectedVoice?.voice || t('cover.current_voice') })}</div>
         </div>
