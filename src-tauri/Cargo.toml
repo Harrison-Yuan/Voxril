@@ -1,6 +1,6 @@
 [package]
 name = "voxril"
-version = "0.4.11"
+version = "0.4.6"
 description = "Voxril - AI Voice Conversion & Training on macOS"
 authors = ["RVC Team"]
 license = "PolyForm-Noncommercial-1.0.0"
