@@ -112,7 +112,7 @@ jobs:
           cat "$NOTES"
 
       # 生成一份 CI 专用配置：版本号取 tag，且跳过本地的 beforeBuildCommand
-      # （CI 里没有 .venv，bump_version 与依赖校验只适用于本地打包）。
+      # （CI 里没有 .venv，依赖校验只适用于本地打包）。
       # 配置了签名私钥才开启 createUpdaterArtifacts，否则构建会因缺少私钥失败。
       - name: Prepare CI config
         run: |

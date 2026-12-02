@@ -1,12 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2.0",
   "productName": "Voxril",
-  "version": "0.4.6",
   "identifier": "com.voxril.app",
   "build": {
     "beforeDevCommand": "npm --prefix web run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "cd src-tauri && cargo run --bin bump_version && cd .. && npm --prefix web run build && bash tools/fetch_python_runtime.sh && python3 tools/verify_build_deps.py --quick",
+    "beforeBuildCommand": "npm --prefix web run build && bash tools/fetch_python_runtime.sh && python3 tools/verify_build_deps.py --quick",
     "frontendDist": "../web/dist"
   },
   "bundle": {

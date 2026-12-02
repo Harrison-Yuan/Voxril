@@ -6,7 +6,7 @@
 
 | 方式 | 操作 |
 |---|---|
-| 打 tag（推荐） | 先在 GitHub 镜像链上生成提交（见下节），再 `git tag -a` 并 `git push github <tag>` |
+| 打 tag（推荐） | 改 `Cargo.toml` 版本号 → `chore(release)` 提交 → `git tag -a` → `git push origin main <tag>`（见「版本号只有一个来源」） |
 | 重打旧 tag | Actions → **Release** / **Release Windows** → Run workflow → 填 tag；注意重打只会用 **tag 里的工作流**，事后改了工作流不会生效 |
 
 产物（同一个 tag 由两个 job 各自上传）：
@@ -78,24 +78,46 @@ gh release download <tag> -p "latest-*.json" -D /tmp/chk && cat /tmp/chk/latest-
 3. 清单缺失 —— `releases/latest/download/` 只解析**最新的正式版**，
    发成 prerelease 或 draft 等于对所有用户隐藏
 
-## GitHub 只是单向镜像
+## 版本号只有一个来源
 
-`origin` 是 Gitee（完整历史），`github` 是一条**独立且短得多**的镜像链，两边没有共同祖先，所以 `git push github main` 必被拒。做法是把本地提交的原树重新挂到镜像链上：
+`src-tauri/Cargo.toml` 的 `version` 是仓库里唯一的版本号起点，其余三处都是派生物：
+
+- `tauri.conf.json` 不写 `version`：Tauri 在该字段缺省时回落 `CARGO_PKG_VERSION`
+  （tauri-codegen 的 `config.version` 为 `None` 分支），`package_info()`、About 对话框
+  与应用内更新的「当前版本」都取这一个值
+- `src-tauri/Cargo.lock`：任何 `cargo check/build` 都会自动同步，从不手改
+- 根 `package.json`：`private` 包允许没有 `version` 字段，且全仓库无人读取
+
+所以发版要动的只有一行：
 
 ```bash
-# 每个要镜像的本地提交执行一次，父提交指向镜像链当前尖端
-N1=$(git commit-tree $(git rev-parse <本地提交>^{tree}) -p github/main -m "<提交主题>")
-N2=$(git commit-tree $(git rev-parse <下一个本地提交>^{tree}) -p $N1 -m "<提交主题>")
-git push github $N2:refs/heads/main
-git tag -a v0.4.0 $N2 -m "Voxril v0.4.0"
-git push github v0.4.0          # 推 tag 即触发两个 Release 工作流
+# 1. 改 src-tauri/Cargo.toml 的 version = "0.4.7"
+# 2. cargo 顺带把 Cargo.lock 同步好
+git commit -am "chore(release): v0.4.7"
+git tag -a v0.4.7 -m "Voxril v0.4.7"
+git push origin main v0.4.7     # 推 tag 即触发两个 Release 工作流
 ```
 
-- 镜像提交只写主题行，不带正文；tag 只打在镜像提交上（Gitee 侧不打 tag）
-- CI 取的是 tag 那一棵树的源码与工作流，推完记得核对 `git rev-parse v0.4.0^{tree}` 与本地一致
+忘了改 Cargo.toml 也不会发错版本：`release.yml` 用 `${TAG#v}` 生成 `tauri.ci.conf.json`，
+再以 `tauri build --config` 覆盖，产物版本号永远等于 tag。代价只是本地构建的
+「关于」对话框还显示旧值。
 
-版本号取自 tag（`v0.4.0` → `0.4.0`），不需要改 `tauri.conf.json` / `package.json`，CI 用 `--config` 覆盖。
-本地的 `pnpm build` 仍然会走 `bump_version` + 依赖校验，两套流程互不影响。
+> 历史上这里还跑过一个 `src-tauri/src/bin/bump_version.rs`，在每次本地打包时自增补丁号。
+> 它在根 `package.json` 的 `build` 与 `beforeBuildCommand` 里各被调用一次，
+> 一次 `pnpm build` 就跳两个号，很快就攒出 0.4.6–0.4.11 这种从未发布的幻影版本，
+> 与 tag 序列彻底脱节，已移除。
+
+## 远端布局
+
+`origin` 是 GitHub（发版与 CI 都在这条线上，`main` 直接跟踪 `origin/main`），
+`gitee` 是同一份代码的国内镜像。推 tag 只推 `origin`；`gitee` 按需同步 `main`，
+不打 tag —— 它没有 Actions，打上去也不会构建。
+
+推完记得核对 CI 取到的确实是这一棵树：
+
+```bash
+git rev-parse v0.4.7^{tree} && git ls-remote origin refs/tags/v0.4.7
+```
 
 ## 流程做了什么
 
