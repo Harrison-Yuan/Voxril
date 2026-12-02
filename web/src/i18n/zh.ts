@@ -1,4 +1,4 @@
-import { cover, infer, models, settings, shell, train, trainSteps } from './dict'
+import { cover, infer, models, record, settings, shell, train, trainSteps } from './dict'
 
 const zh = {
   // ── App ──
@@ -338,6 +338,7 @@ const zh = {
   // ── 按模块拆分的分片，见 i18n/dict/<模块>.ts ──
   ...train.zh,
   ...trainSteps.zh,
+  ...record.zh,
   ...models.zh,
   ...cover.zh,
   ...infer.zh,

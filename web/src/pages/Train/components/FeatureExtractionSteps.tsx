@@ -63,14 +63,14 @@ export const FeatureExtractionSteps = ({
     <Card
       title={
         <Space>
-          <Text>{t('trainStep.step_title', { n: 2, stage: t('trainStep.feature_extract') })}</Text>
+          <Text>{t('trainStep.step_title', { n: 3, stage: t('trainStep.feature_extract') })}</Text>
           {preprocessDone && <Tag color={f0Done && audioStatus === 'done' ? 'success' : 'processing'}>{f0Done && audioStatus === 'done' ? t('common.done') : t('common.running')}</Tag>}
           {!preprocessDone && <Tag>{t('trainStep.wait_preprocess')}</Tag>}
         </Space>
       }
       size="small"
     >
-      {!preprocessDone && <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('trainStep.step_required', { n: 1, stage: t('train.preprocess') })} />}
+      {!preprocessDone && <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('trainStep.step_required', { n: 2, stage: t('train.preprocess') })} />}
 
       {/* F0 Extraction */}
       {ifF0 && (

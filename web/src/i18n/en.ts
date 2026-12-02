@@ -1,4 +1,4 @@
-import { cover, infer, models, settings, shell, train, trainSteps } from './dict'
+import { cover, infer, models, record, settings, shell, train, trainSteps } from './dict'
 
 const en = {
   'app.name': 'Voxril',
@@ -328,6 +328,7 @@ const en = {
   // ── Module slices, see i18n/dict/<module>.ts ──
   ...train.en,
   ...trainSteps.en,
+  ...record.en,
   ...models.en,
   ...cover.en,
   ...infer.en,

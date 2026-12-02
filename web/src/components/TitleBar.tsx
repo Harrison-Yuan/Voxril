@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Dropdown } from 'antd'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -51,6 +51,12 @@ const navItemStyle = (isActive: boolean): React.CSSProperties => ({
 
 const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
 
+/** 落在这些元素上不发起窗口拖动 */
+const NON_DRAG_SELECTOR = 'a,button,input,select,textarea,[role="button"],[role="combobox"],[data-no-drag],.ant-btn,.ant-dropdown-trigger'
+
+/** 两次按下间隔小于这个值且位置几乎不变，视为双击标题栏 */
+const DOUBLE_CLICK_MS = 400
+
 export default function TitleBar() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -60,6 +66,7 @@ export default function TitleBar() {
   const coverActive = active === '/' || active === '/cover'
   const advancedActive = ADVANCED_NAV.some((item) => item.key === active)
   const [maximized, setMaximized] = useState(false)
+  const lastPressRef = useRef({ x: 0, y: 0, at: 0 })
 
   useEffect(() => {
     const win = getCurrentWindow()
@@ -95,9 +102,35 @@ export default function TitleBar() {
       .catch(() => {})
   }
 
+  /**
+   * 无边框窗口拖动。`data-tauri-drag-region` 与 Windows 上的系统文件拖放互斥
+   * （开启拖放后拖不动窗口），所以统一走 startDragging，双击最大化在 JS 侧判定。
+   */
+  const handleWindowDrag = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    if ((event.target as HTMLElement).closest(NON_DRAG_SELECTOR)) return
+
+    const previous = lastPressRef.current
+    const now = Date.now()
+    const doubleClick =
+      now - previous.at < DOUBLE_CLICK_MS &&
+      Math.abs(event.clientX - previous.x) < 6 &&
+      Math.abs(event.clientY - previous.y) < 6
+    lastPressRef.current = { x: event.clientX, y: event.clientY, at: now }
+
+    if (doubleClick) {
+      lastPressRef.current.at = 0
+      handleMaximize()
+      return
+    }
+    getCurrentWindow()
+      .startDragging()
+      .catch(() => {})
+  }
+
   return (
     <div
-      data-tauri-drag-region
+      onMouseDown={handleWindowDrag}
       style={{
         position: 'sticky',
         top: 0,
@@ -158,12 +191,8 @@ export default function TitleBar() {
         </span>
       </Link>
 
-      {/* Nav：`data-tauri-drag-region` 只对被点击的那个元素本身生效，
-          子元素不继承（见 Tauri 窗口自定义文档）。nav 用 flex:1 撑开，
-          右侧大片空白才是真正的可拖区域，所以属性必须挂在 nav 上，
-          否则鼠标基本都落在链接里，标题栏就等于拖不动 */}
+      {/* Nav 用 flex:1 撑开，右侧大片空白靠事件冒泡交给外层 handleWindowDrag */}
       <nav
-        data-tauri-drag-region
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -205,7 +234,7 @@ export default function TitleBar() {
       </nav>
 
       {/* 更新入口：有新版本时图标高亮并带红点 */}
-      <div style={{ flexShrink: 0, marginLeft: 8, marginRight: isMac ? 4 : 0 }}>
+      <div data-no-drag style={{ flexShrink: 0, marginLeft: 8, marginRight: isMac ? 4 : 0 }}>
         <UpdateButton />
       </div>
 

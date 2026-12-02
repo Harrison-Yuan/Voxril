@@ -14,6 +14,7 @@ mod os_integration;
 mod platform;
 mod process_killer;
 mod python;
+mod recorder;
 mod resources;
 mod run_manifest;
 mod state;
@@ -132,6 +133,34 @@ async fn main() {
     let project_root = app_state.project_root.clone();
     let data_dir = app_state.data_dir.clone();
 
+    // panic = abort：先落盘一条消息，便于定位「意外退出」这类没有控制台的崩溃
+    {
+        let crash_log = data_dir.join("panic.log");
+        std::panic::set_hook(Box::new(move |info| {
+            use std::io::Write;
+            let location = info
+                .location()
+                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                .unwrap_or_else(|| "<unknown>".to_string());
+            let payload = info
+                .payload()
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| info.payload().downcast_ref::<String>().map(|s| s.as_str()))
+                .unwrap_or("<non-string panic>");
+            let line = format!("[panic] {} | {}", location, payload);
+            eprintln!("{}", line);
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&crash_log)
+            {
+                let _ = writeln!(file, "{}", line);
+                let _ = file.flush();
+            }
+        }));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -163,11 +192,23 @@ async fn main() {
                       if let tauri::WindowEvent::CloseRequested { .. } = event {
                           // 保存窗口状态
                           crate::os_integration::save_window_state(&data_dir_ws, &win_for_close);
-                          let rt = tokio::runtime::Runtime::new().unwrap();
-                          rt.block_on(async {
-                              let state = handle_clone.state::<AppState>();
-                              state.kill_all_children().await;
+                          // 清理放到独立线程：不要在 UI 回调里新建/阻塞 runtime。
+                          // 在部分环境下嵌套 runtime 会 panic，而 panic=abort 会直接
+                          // 表现为系统弹「Voxril 意外退出」。
+                          let handle_thread = handle_clone.clone();
+                          let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+                          std::thread::spawn(move || {
+                              if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                                  .enable_all()
+                                  .build()
+                              {
+                                  let state = handle_thread.state::<AppState>();
+                                  rt.block_on(state.kill_all_children());
+                              }
+                              let _ = done_tx.send(());
                           });
+                          // 最多等 5 秒，清理失败也不阻止窗口关闭
+                          let _ = done_rx.recv_timeout(std::time::Duration::from_secs(5));
                       }
                   });
               }
@@ -355,6 +396,13 @@ async fn main() {
             commands::outputs::finalize_output,
             commands::outputs::set_output_starred,
             commands::audio::get_audio_devices,
+            commands::record::recording_devices,
+            commands::record::recording_start,
+            commands::record::recording_stop,
+            commands::record::recording_cancel,
+            commands::record::delete_recording,
+            commands::record::list_recordings,
+            commands::record::import_media,
             commands::live::start_live_singing,
             commands::live::set_live_f0_up_key,
             commands::live::set_audio_source,

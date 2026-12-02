@@ -1,4 +1,4 @@
-import { Card, Form, Input, Select, Slider, Button, Space, Typography, Row, Col, Alert, Tag, AutoComplete } from 'antd'
+import { Card, Form, Select, Slider, Button, Space, Typography, Row, Col, Alert, Tag } from 'antd'
 import { DatabaseOutlined } from '@ant-design/icons'
 import type { WorkflowStage } from '@/store/trainStore'
 import type { ExperimentConfig } from '../hooks/useExperimentConfig'
@@ -13,12 +13,8 @@ interface PreprocessStepProps {
   status: WorkflowStage
   running: boolean
   canRun: boolean
-  experimentOptions: string[]
   usage?: RunUsage | null
-  hasStartedWorkflow: boolean
   onConfigChange: (values: Partial<ExperimentConfig>) => void
-  onExpDirChange: (expDir: string) => void
-  onSelectDirectory: () => void
   onRun: () => void
 }
 
@@ -41,83 +37,52 @@ const statusColorMap: Record<WorkflowStage, string> = {
   reclaimed: 'default',
 }
 
-export const PreprocessStep = ({
-  config,
-  status,
-  running,
-  canRun,
-  experimentOptions: _experimentOptions,
-  usage,
-  hasStartedWorkflow,
-  onConfigChange,
-  onExpDirChange,
-  onSelectDirectory,
-  onRun,
-}: PreprocessStepProps) => {
+export const PreprocessStep = ({ config, status, running, canRun, usage, onConfigChange, onRun }: PreprocessStepProps) => {
   const { t } = useI18n()
+  const ready = Boolean(config.trainsetDir)
   return (
     <Card
       title={
         <Space>
-          <Text>{t('trainStep.step_title', { n: 1, stage: t('train.preprocess') })}</Text>
+          <Text>{t('trainStep.step_title', { n: 2, stage: t('train.preprocess') })}</Text>
           <Tag color={statusColorMap[status]}>{t(statusTextKeyMap[status])}</Tag>
         </Space>
       }
       size="small"
       extra={
-        <Button type="primary" onClick={onRun} loading={running} disabled={!canRun} icon={<DatabaseOutlined />}>
+        <Button type="primary" onClick={onRun} loading={running} disabled={!canRun || !ready} icon={<DatabaseOutlined />}>
           {status === 'done' ? t('trainStep.rerun_preprocess') : t('trainStep.start_preprocess')}
         </Button>
       }
     >
-      {!config.trainsetDir && <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('trainStep.select_trainset_required')} description={t('trainStep.select_trainset_desc')} />}
+      {!ready && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t('trainStep.step_required', { n: 1, stage: t('trainStep.record_stage') })}
+          description={t('trainStep.record_requirement')}
+        />
+      )}
 
-      {config.trainsetDir && (
-        <Alert type="success" showIcon style={{ marginBottom: 16 }} message={t('trainStep.trainset_configured')} description={t('trainStep.current_path', { path: config.trainsetDir })} />
+      {ready && (
+        <Alert
+          type="success"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t('trainStep.trainset_configured')}
+          description={
+            <Space direction="vertical" size={2}>
+              <Text style={{ fontSize: 12 }}>{t('trainStep.current_path', { path: config.trainsetDir })}</Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('trainStep.voice_label', { name: config.expDir })}
+              </Text>
+            </Space>
+          }
+        />
       )}
 
       <Row gutter={16}>
-        <Col span={12}>
-          <Form.Item label={t('train.exp_name')} required extra={hasStartedWorkflow ? t('trainStep.exp_switch_extra') : t('trainStep.exp_input_extra')}>
-            <AutoComplete
-              value={config.expDir}
-              onChange={(value) => {
-                onConfigChange({ expDir: value })
-              }}
-              onSelect={(value) => {
-                onExpDirChange(value)
-              }}
-              options={_experimentOptions.map((name) => ({ value: name }))}
-              placeholder={t('trainStep.exp_placeholder')}
-              disabled={running}
-              filterOption={(inputValue, option) =>
-                String(option?.value ?? '')
-                  .toUpperCase()
-                  .includes(String(inputValue).toUpperCase())
-              }
-            >
-              <Input />
-            </AutoComplete>
-          </Form.Item>
-        </Col>
-
-        <Col span={12}>
-          <Form.Item label={t('train.model_dir')} required extra={t('trainStep.trainset_extra')} validateStatus={!config.trainsetDir ? 'warning' : 'success'}>
-            <Input
-              value={config.trainsetDir}
-              onChange={(e) => onConfigChange({ trainsetDir: e.target.value })}
-              disabled={running}
-              placeholder={t('trainStep.trainset_placeholder')}
-              status={!config.trainsetDir ? 'warning' : undefined}
-              addonAfter={
-                <Button type="link" size="small" disabled={running} onClick={onSelectDirectory}>
-                  {t('trainStep.select_folder')}
-                </Button>
-              }
-            />
-          </Form.Item>
-        </Col>
-
         <Col span={12}>
           <Form.Item label={t('train.sr')} extra={t('trainStep.sr_extra')}>
             <Select

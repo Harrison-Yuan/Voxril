@@ -137,11 +137,10 @@ Scroll down on the same page and expand **合成作品 (Merge)** → click **合
 
 A cover can only sound like a voice Voxril knows: train your own, or import someone else's `.pth`. Training is a one-time job.
 
-1. **Record 10–30 minutes of your voice.** Singing or talking, a phone is fine — but no music, no echo, no noise.
-2. **Put the recordings in one folder**, e.g. `Desktop/my voice`.
-3. **Open 训练模型 (Train)** from the top bar:
-   - **实验名称**: any name, e.g. `myvoice`
-   - **训练集路径**: click **选择文件夹** and choose the folder from step 2
+1. **Record inside the app (recommended)**: open **训练模型 (Train)** and click **录制我的声音 (Record my voice)** in step 1. Read along for 10–20 minutes; the wizard checks your mic, noise floor and clipping, then fills in the dataset path for you.
+2. **Or import existing recordings**: prepare 10–30 minutes of clean vocals in one folder (e.g. `Desktop/my voice`) and click **选择文件夹 (Choose Folder)** in step 1. Either way: no music, no echo, no obvious noise.
+3. **Check the settings and train**:
+   - **实验名称**: the voice name you used while recording; you can also type `myvoice`
    - **采样率 / 音高算法 / 并行进程数**: don't touch them
    - Run these in order, waiting for each to finish: **开始数据预处理** → **F0 特征提取** → **音频特征提取** → **开始训练模型**. The retrieval index is built automatically at the end — the voice is only usable once the index is done.
    - Training takes hours, not minutes — start it before bed.
@@ -292,6 +291,9 @@ No. CPython 3.12 ships with the app. macOS uses PyTorch MPS on unified memory; t
 
 **How much audio do I need to train a voice?**
 10–30 minutes of clean, dry, single-speaker vocals. Reverb, a music bed behind the voice, and inconsistent mic distance hurt quality more than a small dataset does.
+
+**How should I record the training audio?**
+Open **训练模型 (Train)** and click **录制我的声音 (Record my voice)** in step 1: a teleprompter walks you through 10–20 minutes, checks your mic, noise floor and clipping, and fills in the dataset path for you. If you record elsewhere, use a quiet room, no music or reverb, keep the mic 15–20 cm away, and stay with the same mic and distance across sessions.
 
 **How is this different from RVC WebUI?**
 Same RVC v2 conversion core. Voxril wraps it in a native app: one-click separate → convert → merge, a model manager, and an output library — instead of a Gradio page stitched together with scripts and manual ffmpeg.

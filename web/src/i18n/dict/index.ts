@@ -10,6 +10,7 @@
  */
 export { train } from './train'
 export { trainSteps } from './trainSteps'
+export { record } from './record'
 export { models } from './models'
 export { cover } from './cover'
 export { infer } from './infer'

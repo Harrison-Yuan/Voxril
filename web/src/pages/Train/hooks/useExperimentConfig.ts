@@ -83,10 +83,13 @@ export const useExperimentConfig = () => {
           }
         }
         
-        // 兜底：未记录上次实验时取后端排序后的第一份配置
+        // 兜底：未记录上次实验时取后端排序后的第一份配置。
+        // 跳过 exp_dir 为空的行 —— 历史版本能在改名前就存训练集路径，会留下这种
+        // 没有归属的脏行，而 `ORDER BY exp_dir` 恰好把它排在最前面。
         const configs = await configApi.getAll()
-        if (configs.length > 0) {
-          setConfig(dtoToConfig(configs[0]))
+        const fallback = configs.find((item) => item.exp_dir.trim())
+        if (fallback) {
+          setConfig(dtoToConfig(fallback))
         }
         
         setIsLoaded(true)

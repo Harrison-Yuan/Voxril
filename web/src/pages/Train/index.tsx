@@ -7,6 +7,8 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { PreprocessStep } from './components/PreprocessStep'
 import { FeatureExtractionSteps } from './components/FeatureExtractionSteps'
 import { TrainModelStep } from './components/TrainModelStep'
+import { RecordStep } from './components/RecordStep'
+import { RecordWizard } from './components/RecordWizard'
 import { TrainProgress } from './components/TrainProgress'
 import { TrainLogViewer } from './components/TrainLogViewer'
 import { NextStepsGuide } from './components/NextStepsGuide'
@@ -66,6 +68,9 @@ export default function TrainV2Page() {
   const [logStreamStatus, setLogStreamStatus] = useState<StreamStatus>('idle')
   const [trainProgressStreamStatus, setTrainProgressStreamStatus] = useState<StreamStatus>('idle')
   const [isInitialized, setIsInitialized] = useState(false)
+  const [recordOpen, setRecordOpen] = useState(false)
+  /** 录音向导每完成一次自增，驱动步骤 1 刷新已录段数 */
+  const [recordedNonce, setRecordedNonce] = useState(0)
   const [currentExtracting, setCurrentExtracting] = useState<'none' | 'f0' | 'audio'>('none')
   const logUnlistenRef = useRef<UnlistenFn | null>(null)
   const progressUnlistenRef = useRef<UnlistenFn | null>(null)
@@ -964,6 +969,49 @@ export default function TrainV2Page() {
 
   const showProgress = currentStep === 1 || trainProgress.currentEpoch > 0 || workflowStatus.trainEpoch > 0
 
+  const handleExpDirChange = async (expDir: string) => {
+    if (experiments.some((item) => item.voice === expDir)) {
+      message.loading({ content: t('train.loading_experiment', { name: expDir }), key: 'loadConfig' })
+      try {
+        await loadConfigForExperiment(expDir)
+        // 换声音即解除批次绑定，由批次列表自动接上该声音的最新批次
+        autoBoundVoiceRef.current = ''
+        setRunExpDir('')
+        message.success({ content: t('train.loaded_config', { name: expDir }), key: 'loadConfig', duration: 2 })
+      } catch (error) {
+        console.error('Failed to load experiment config:', error)
+        message.error({ content: t('train.load_config_failed', { detail: String(error) }), key: 'loadConfig', duration: 3 })
+      }
+    } else {
+      handleConfigChange({ expDir })
+    }
+  }
+
+  /**
+   * 选训练集文件夹。名字要先定下来：`saveConfig` 写的是以 `exp_dir` 为主键的
+   * configs 行，空名入库会盖掉 last_experiment，还会在下次启动时因为
+   * `ORDER BY exp_dir` 把它排到最前、当成默认配置读回来。
+   * 与「把素材拖进导入框」走同一道前置校验。
+   */
+  const handleSelectTrainsetDir = async () => {
+    if (!experimentKey) {
+      message.warning(t('train.exp_name_required'))
+      return
+    }
+    try {
+      const path = await trainApi.selectDirectory(t('train.select_trainset_dir'))
+      if (path) {
+        saveConfig({ trainsetDir: path.trim() })
+        message.success(t('train.trainset_selected', { path }))
+      } else {
+        message.info(t('train.no_folder_selected'))
+      }
+    } catch (error) {
+      console.error('选择文件夹失败:', error)
+      message.error(t('train.select_folder_failed', { detail: String(error) }))
+    }
+  }
+
   return (
     <Space orientation="vertical" size="large" style={{ width: '100%' }}>
       <div>
@@ -977,48 +1025,25 @@ export default function TrainV2Page() {
 
       <Alert type="info" showIcon message={t('train.flow_alert_title')} description={t('train.flow_alert_desc')} />
 
+      <RecordStep
+        config={config}
+        running={running}
+        hasStartedWorkflow={running && currentStep === 0}
+        experimentOptions={experimentOptions}
+        recordedNonce={recordedNonce}
+        onConfigChange={handleConfigChange}
+        onExpDirChange={handleExpDirChange}
+        onSelectDirectory={handleSelectTrainsetDir}
+        onRecord={() => setRecordOpen(true)}
+      />
+
       <PreprocessStep
         config={config}
         status={workflowStatus.preprocess}
         running={running && currentStep === 0}
         canRun={!running}
-        experimentOptions={experimentOptions}
         usage={usage}
-        hasStartedWorkflow={running && currentStep === 0}
         onConfigChange={handleConfigChange}
-        onExpDirChange={async (expDir: string) => {
-          if (experiments.some((item) => item.voice === expDir)) {
-            message.loading({ content: t('train.loading_experiment', { name: expDir }), key: 'loadConfig' })
-            try {
-              await loadConfigForExperiment(expDir)
-              // 换声音即解除批次绑定，由批次列表自动接上该声音的最新批次
-              autoBoundVoiceRef.current = ''
-              setRunExpDir('')
-              message.success({ content: t('train.loaded_config', { name: expDir }), key: 'loadConfig', duration: 2 })
-            } catch (error) {
-              console.error('Failed to load experiment config:', error)
-              message.error({ content: t('train.load_config_failed', { detail: String(error) }), key: 'loadConfig', duration: 3 })
-            }
-          } else {
-            handleConfigChange({ expDir })
-          }
-        }}
-        onSelectDirectory={async () => {
-          try {
-            console.log('开始选择文件夹...')
-            const path = await trainApi.selectDirectory(t('train.select_trainset_dir'))
-            console.log('选择的路径:', path)
-            if (path) {
-              saveConfig({ trainsetDir: path.trim() })
-              message.success(t('train.trainset_selected', { path }))
-            } else {
-              message.info(t('train.no_folder_selected'))
-            }
-          } catch (error) {
-            console.error('选择文件夹失败:', error)
-            message.error(t('train.select_folder_failed', { detail: String(error) }))
-          }
-        }}
         onRun={runPreprocess}
       />
 
@@ -1277,6 +1302,18 @@ export default function TrainV2Page() {
           </Descriptions>
         </Card>
       )}
+
+      <RecordWizard
+        open={recordOpen}
+        initialVoice={config.expDir}
+        onClose={() => setRecordOpen(false)}
+        onFinish={(voice, dir) => {
+          saveConfig({ expDir: voice, trainsetDir: dir })
+          setRecordedNonce((n) => n + 1)
+          setRecordOpen(false)
+          message.success(t('record.saved', { path: dir }))
+        }}
+      />
     </Space>
   )
 }

@@ -20,6 +20,7 @@ import argparse
 import platform
 import time
 from pathlib import Path
+from typing import Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 IS_WIN = platform.system() == "Windows"
@@ -28,6 +29,41 @@ IS_WIN = platform.system() == "Windows"
 def venv_python(venv: Path) -> Path:
     """venv 内 Python 路径（Windows 为 Scripts/python.exe）。"""
     return venv / ("Scripts/python.exe" if IS_WIN else "bin/python")
+
+
+def bundled_python() -> Path:
+    """随包分发的内置运行时（fetch_python_runtime.sh 下载）。"""
+    if IS_WIN:
+        return ROOT / "src-tauri" / "bin" / "windows-x64" / "python" / "python.exe"
+    return ROOT / "src-tauri" / "bin" / "python" / "bin" / "python3"
+
+
+def python_version(path: Path) -> Optional[Tuple[int, int]]:
+    """读取解释器主次版本；不可用时返回 None。"""
+    try:
+        r = subprocess.run(
+            [str(path), "--version"], capture_output=True, text=True, timeout=5
+        )
+        if r.returncode != 0:
+            return None
+        parts = r.stdout.strip().replace("Python ", "").split(".")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            return int(parts[0]), int(parts[1])
+    except Exception:
+        return None
+    return None
+
+
+def find_dev_venv() -> Optional[Path]:
+    """开发用 venv：只有它才装了 requirements 里的包，可用于 --quick 验证。"""
+    for venv in [ROOT / ".venv", ROOT / "venv"]:
+        python_bin = venv_python(venv)
+        if not python_bin.exists():
+            continue
+        version = python_version(python_bin)
+        if version and version >= (3, 10):
+            return python_bin
+    return None
 
 # 必须能 import 的关键包（对应产品功能）
 CRITICAL_PACKAGES = [
@@ -50,10 +86,10 @@ def log(msg: str, level: str = "INFO"):
 
 
 def find_python_bin() -> Path:
-    """优先用项目 .venv，fallback 到系统 Python"""
+    """优先用项目 .venv，其次内置运行时，最后系统 Python"""
     candidates = [
-        venv_python(ROOT / ".venv"),
-        venv_python(ROOT / "venv"),
+        find_dev_venv(),
+        bundled_python(),
     ]
     if IS_WIN:
         local = os.environ.get("LOCALAPPDATA")
@@ -66,17 +102,13 @@ def find_python_bin() -> Path:
         for ver in ["3.12", "3.11", "3.10"]:
             for base in ["/opt/homebrew/bin", "/usr/local/bin"]:
                 candidates.append(Path(base) / f"python{ver}")
+    candidates.append(Path(sys.executable))
 
     for c in candidates:
-        if c.exists():
-            try:
-                r = subprocess.run([str(c), "--version"], capture_output=True, text=True, timeout=5)
-                if r.returncode == 0:
-                    parts = r.stdout.strip().replace("Python ", "").split(".")
-                    if len(parts) >= 2 and (int(parts[0]), int(parts[1])) >= (3, 10):
-                        return c
-            except Exception:
-                continue
+        if c and c.exists():
+            version = python_version(c)
+            if version and version >= (3, 10):
+                return c
     hint = "请安装 Python 3.11 后重试" if IS_WIN else "请先安装: brew install python@3.12"
     raise RuntimeError(f"未找到 Python 3.10+，{hint}")
 
@@ -99,18 +131,24 @@ def verify_imports(python_bin: Path) -> list[str]:
 
 
 def quick_check():
-    """快速模式：直接用 .venv 或 sys.executable 验证"""
-    try:
-        python_bin = find_python_bin()
-    except RuntimeError as e:
-        print(f"\n❌ {e}")
-        sys.exit(1)
+    """快速模式：用开发 venv 验证 import；没有 venv 时跳过，不阻断打包。
+
+    打包产物首次启动会自己创建环境并安装依赖，因此「本机没有开发 venv」
+    只说明没地方验证 import，不代表包坏了。CI 里通常有 .venv，仍会严格验证。
+    """
+    python_bin = find_dev_venv()
+    if python_bin is None:
+        print("\n⚠ 未找到开发用 .venv（Python 3.10+），跳过依赖 import 验证。")
+        print("  这不影响打包：应用首次启动会自动创建环境并安装依赖。")
+        print("  想在本地验证依赖，可先创建并安装：")
+        print(f"    python3 -m venv .venv && {venv_python(ROOT / '.venv')} -m pip install -r requirements.txt")
+        return
 
     print(f"\n🔍 快速验证模式 (python: {python_bin})\n")
     failed = verify_imports(python_bin)
     if failed:
         print(f"\n❌ 缺失包: {', '.join(failed)}")
-        print("   修复: " + str(venv_python(ROOT / ".venv")) + " -m pip install " + " ".join(pkg.replace("_", "-") for pkg in failed))
+        print("   修复: " + str(python_bin) + " -m pip install " + " ".join(pkg.replace("_", "-") for pkg in failed))
         sys.exit(1)
     print("\n✅ 所有关键依赖验证通过")
 

@@ -77,7 +77,7 @@ export const TrainModelStep = ({
     <Card
       title={
         <Space>
-          <Text>{t('trainStep.step_title', { n: 3, stage: t('train.train_model') })}</Text>
+          <Text>{t('trainStep.step_title', { n: 4, stage: t('train.train_model') })}</Text>
           <Tag color={statusColorMap[trainStatus]}>{t(statusTextKeyMap[trainStatus])}</Tag>
         </Space>
       }
@@ -104,7 +104,7 @@ export const TrainModelStep = ({
         type={featuresStatus === 'done' ? 'success' : 'warning'}
         showIcon
         style={{ marginBottom: 16 }}
-        message={featuresStatus === 'done' ? t('trainStep.features_done_msg') : t('trainStep.step_required', { n: 2, stage: t('trainStep.feature_extract') })}
+        message={featuresStatus === 'done' ? t('trainStep.features_done_msg') : t('trainStep.step_required', { n: 3, stage: t('trainStep.feature_extract') })}
       />
 
       <Row gutter={16}>
@@ -156,7 +156,7 @@ export const TrainModelStep = ({
         <Col>
           <Space>
             <ApartmentOutlined />
-            <Text strong>{t('trainStep.step_title', { n: 4, stage: t('train.build_index') })}</Text>
+            <Text strong>{t('trainStep.step_title', { n: 5, stage: t('train.build_index') })}</Text>
             <Tag color={statusColorMap[indexStatus]}>{t(statusTextKeyMap[indexStatus])}</Tag>
           </Space>
           <br />

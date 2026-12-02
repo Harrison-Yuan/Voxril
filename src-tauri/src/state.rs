@@ -1,5 +1,6 @@
 use crate::database::Database;
 use crate::model_download::ModelDownloader;
+use crate::recorder::RecordingHandle;
 use crate::task_scheduler::TaskScheduler;
 use anyhow::Result;
 use std::path::PathBuf;
@@ -44,6 +45,8 @@ pub struct AppState {
     /// 全新安装时置 `false`，等用户在引导里确认数据目录后放行，
     /// 避免把数 GB 数据写到用户没点头的位置。
     pub env_setup_gate: tokio::sync::watch::Sender<bool>,
+    /// 训练素材录音的当前会话；同一时间只允许一条采集流。
+    pub recording: Mutex<Option<RecordingHandle>>,
 }
 
 impl AppState {
@@ -61,6 +64,11 @@ impl AppState {
         all_pids.extend(self.model_downloader.take_pids().await);
         if let Some(pid) = *self.train_pid.lock().await {
             all_pids.push(pid);
+        }
+
+        // 停掉正在进行的训练素材录音，避免关窗后采集流残留
+        if let Some(handle) = self.recording.lock().await.take() {
+            let _ = handle.stop_tx.send(());
         }
 
         // 杀死已知进程 + 兜底孤儿 + Python 残留
@@ -222,6 +230,7 @@ impl AppState {
             live_singing_phase,
             live_singing_stop: Mutex::new(None),
             env_setup_gate,
+            recording: Mutex::new(None),
         })
     }
 }
