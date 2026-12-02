@@ -1,0 +1,55 @@
+# Voxril
+
+> Voxril is a desktop AI voice changer and cover generator for macOS and Windows. It splits a
+> song into vocals and instrumental, converts the vocals into a voice you trained with the RVC v2
+> pipeline, and merges everything back into a finished cover file. All processing runs locally:
+> no cloud, no account, no upload.
+
+## What it is
+
+- **Category**: AI voice conversion / AI voice changer / AI cover generator (singing voice conversion)
+- **Platforms**: macOS 14 (Sonoma) or later on Apple Silicon (M1–M4); Windows 10/11 x64.
+  Intel Macs and Linux are not supported.
+- **Not a cloud service**: after the first launch there is no network dependency.
+- **Not a DAW**: it produces a finished cover file, not a multi-track project.
+
+## How it works
+
+```
+song -> vocal separation -> vocals -> HuBERT features + F0 -> RVC v2 -> merge -> cover.wav
+                          -> instrumental -----------------------------^
+```
+
+- Vocal separation: BS-RoFormer (default) and MDX-Net ONNX models
+- Voice conversion: RVC v2 (Retrieval-based Voice Conversion), HuBERT content features,
+  RMVPE / PM / Harvest pitch extraction
+- Runtime: Tauri 2 desktop shell + React 19 frontend + bundled CPython 3.12 + PyTorch
+  (MPS on Apple Silicon, CPU by default on Windows) + ONNX Runtime + bundled ffmpeg
+
+## Key facts
+
+- License: PolyForm Noncommercial 1.0.0 — source-available, free for personal and
+  noncommercial use; commercial use requires a separate license.
+- Requirements: 8 GB RAM minimum (16 GB recommended), 6 GB disk for the app plus base
+  models, ~1 GB of models downloaded on first launch.
+- Training: works from 10–30 minutes of clean, dry single-speaker vocals.
+- Outputs: `vocal_*.wav` / `instrument_*.wav` from separation, `merged_*.wav` from merging,
+  tracked in an output library with star, finalize and a 7-day trash.
+- Maturity: the offline cover workflow is stable; real-time live singing is experimental.
+
+## Docs
+
+- [README (English)](https://github.com/Harrison-Yuan/Voxril/blob/main/README.md): install, first cover, option-by-option reference, FAQ
+- [README (中文)](https://github.com/Harrison-Yuan/Voxril/blob/main/README.zh.md): 同上（中文）
+- [Releases](https://github.com/Harrison-Yuan/Voxril/releases): installers and release notes
+- [Questions / bug reports](https://github.com/Harrison-Yuan/Voxril/issues)
+- [Artifact lifecycle & workspace layout](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/ARTIFACT_LIFECYCLE_AND_WORKSPACE_LAYOUT.md)
+- [PyTorch MPS optimization notes](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/PYTORCH_MPS_OPTIMIZATION.md)
+- [Training quality analysis](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/TRAINING_QUALITY_ANALYSIS.md)
+
+## Optional
+
+- [Contributor tasks](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/contributor-tasks.md)
+- [Releasing & packaging](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/releasing.md)
+- [Third-party notices](https://github.com/Harrison-Yuan/Voxril/blob/main/THIRD_PARTY_NOTICES.md)
+- [License](https://github.com/Harrison-Yuan/Voxril/blob/main/LICENSE)

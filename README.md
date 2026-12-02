@@ -44,6 +44,20 @@ Pick a voice, pick a song, click once. Voxril splits the song, swaps the vocals 
 
 You don't need to understand the AI. Every screen has one obvious button, and anything you don't understand can stay at its default.
 
+### What Voxril is
+
+Voxril is a **desktop AI voice changer and cover generator** for macOS and Windows. It runs the
+RVC v2 (Retrieval-based Voice Conversion) pipeline locally to turn a song into a cover sung in a
+voice you trained yourself. Three things define it:
+
+- **One-click covers** — vocal separation → voice conversion → merge, in a single run
+- **Your own voice** — train from 10–30 minutes of clean vocals, or import an existing `G_*.pth`
+- **Fully local** — no account, no upload, no per-song fee; the only network use is the first launch
+
+Technically it is a Tauri 2 + React 19 desktop app with a bundled CPython 3.12, PyTorch (MPS on
+Apple Silicon, CPU by default on Windows) and an output library. Source-available under
+PolyForm Noncommercial 1.0.0.
+
 ---
 
 ## 🎬 Your first cover
@@ -259,6 +273,40 @@ Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper in
 | Results pile up in half-named folders | An output library with star, **定稿** (permanent) and a 7-day trash |
 | Training a voice normally needs a big dataset | The RVC v2 pipeline trains from a few minutes of clean vocals |
 | Models, indexes and logs scattered in folders | One workspace with a model manager |
+
+---
+
+## ❓ FAQ
+
+**Is Voxril free?**
+Yes, for personal and noncommercial use — [PolyForm Noncommercial 1.0.0](LICENSE). Commercial use needs a separate license.
+
+**Does it upload my audio or my voice model?**
+No. Separation, conversion and merging all run on your machine. The only network access is the first launch, which installs Python packages and downloads the base models (~1 GB). After that it works fully offline.
+
+**Which systems are supported?**
+macOS 14 (Sonoma) or later on Apple Silicon (M1–M4), and Windows 10/11 x64. Intel Macs and Linux are not supported.
+
+**Do I need to install Python, or have a discrete GPU?**
+No. CPython 3.12 ships with the app. macOS uses PyTorch MPS on unified memory; the Windows build runs on CPU by default, and you can swap in a CUDA PyTorch build if you have an NVIDIA card.
+
+**How much audio do I need to train a voice?**
+10–30 minutes of clean, dry, single-speaker vocals. Reverb, a music bed behind the voice, and inconsistent mic distance hurt quality more than a small dataset does.
+
+**How is this different from RVC WebUI?**
+Same RVC v2 conversion core. Voxril wraps it in a native app: one-click separate → convert → merge, a model manager, and an output library — instead of a Gradio page stitched together with scripts and manual ffmpeg.
+
+**Can I back up or move my trained voice?**
+Yes. Voices are ordinary `G_*.pth` files; import them in **模型管理 (Models)**. Keep the `.pth` as your backup — retraining is never required to reuse a voice.
+
+**Does it work with songs in any language?**
+Yes. Voice conversion changes timbre and pitch, not lyrics, so it is language-agnostic.
+
+**Can I publish the covers I make, or use them commercially?**
+The app license covers the software only — it grants no rights to the song or to the person whose voice you cloned. Clear both before publishing anything.
+
+**macOS says the app is damaged or can't be verified.**
+The DMG is currently unsigned. Run `xattr -dr com.apple.quarantine /Applications/Voxril.app` once, then open it normally.
 
 ---
 
