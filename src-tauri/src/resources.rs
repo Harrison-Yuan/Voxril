@@ -183,7 +183,11 @@ impl SystemStats {
         let num_workers = if self.avail_mem_mb < 2048 {
             0
         } else {
-            (self.cpu_cores / 4).clamp(1, 4) as i32
+            // Windows 的 DataLoader worker 走 spawn，每个都要重新 import torch，
+            // 内存与启动开销明显高于 macOS 的 fork；上限压到 2，避免 CPU 训练
+            // 在小内存机器上被 worker 副本拖到换页。
+            let cap = if cfg!(target_os = "windows") { 2 } else { 4 };
+            (self.cpu_cores / 4).clamp(1, cap) as i32
         };
         let cache_data_in_gpu = budget >= 8192 && dataset_mb.saturating_mul(4) <= budget;
         let plan = TrainingPlan {
