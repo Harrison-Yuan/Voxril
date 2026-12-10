@@ -30,12 +30,17 @@ except Exception:
     pass
 
 INDEX_TMPL = "https://download.pytorch.org/whl/{tag}/{filename}"
-MIN_DRIVER_CUDA = (12, 4)
+# 驱动支持的 CUDA 版本 → 可尝试的 torch 索引（从新到旧）。torch 官方 CUDA 轮子
+# 向下兼容，所以新驱动也能装旧索引；12.4 以下视为驱动过旧，提示升级而不是硬装。
 TAGS_BY_DRIVER = [
     ((13, 0), ["cu130", "cu128", "cu126"]),
     ((12, 8), ["cu128", "cu126"]),
     ((12, 4), ["cu126"]),
 ]
+
+# Windows：子进程（nvidia-smi / pip）不要弹控制台窗口。POSIX 的 subprocess 不接受
+# creationflags 参数，所以只在 NT 上附加。
+_RUN_KWARGS = {"creationflags": 0x0800_0000} if os.name == "nt" else {}
 
 
 def log(message: str):
@@ -50,6 +55,7 @@ def run(cmd, timeout=900):
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        **_RUN_KWARGS,
     )
 
 
@@ -131,12 +137,20 @@ def wheel_url(tag, package, version):
 
 
 def probe_size(url):
-    """HEAD 探测。存在返回字节数（未知为 0），不存在返回 None。"""
+    """HEAD 探测。存在返回字节数（未知为 0），不存在返回 None。
+
+    索引页/错误页也会返回 200，所以过小的响应一律视为「该轮子不存在」，
+    避免把 HTML 存成 .whl 再让 pip 报莫名其妙的错。
+    """
     try:
         req = Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
         with urlopen(req, timeout=30) as resp:
+            content_type = resp.headers.get("Content-Type", "")
+            if "text/" in content_type or "html" in content_type:
+                return None
             length = resp.headers.get("Content-Length")
-            return int(length) if length else 0
+            size = int(length) if length else 0
+            return None if 0 < size < 512 * 1024 else size
     except HTTPError:
         return None
     except (URLError, OSError, ValueError):
@@ -160,6 +174,12 @@ def download(url, dest: Path, total_hint=0):
         if total_hint and resume > total_hint:
             part.unlink(missing_ok=True)
             resume = 0
+        # 上次已经把内容下完、只是没来得及改名：直接收尾，别去发必然 416 的 Range
+        if total_hint and resume == total_hint:
+            part.replace(dest)
+            marker.write_text(str(resume), encoding="utf-8")
+            log(f"{dest.name} 下载完成")
+            return True
         headers = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"}
         if resume:
             headers["Range"] = f"bytes={resume}-"
@@ -179,6 +199,7 @@ def download(url, dest: Path, total_hint=0):
                 if not total:
                     total = total_hint
                 last_pct = -1
+                last_report = 0.0
                 with open(part, mode) as handle:
                     while True:
                         chunk = resp.read(1 << 18)
@@ -191,7 +212,9 @@ def download(url, dest: Path, total_hint=0):
                             if pct != last_pct:
                                 last_pct = pct
                                 log(f"下载中 {dest.name} ... {pct}% ({_mb(written):.0f}MB)")
-                        else:
+                        elif time.time() - last_report > 5:
+                            # 总大小未知时按时间节流，否则每 256KB 一行会淹没日志
+                            last_report = time.time()
                             log(f"下载中 {dest.name} ... {_mb(written):.0f}MB")
             size = part.stat().st_size if part.exists() else 0
             if total and size < total:
@@ -200,7 +223,16 @@ def download(url, dest: Path, total_hint=0):
             marker.write_text(str(size), encoding="utf-8")
             log(f"{dest.name} 下载完成")
             return True
-        except (HTTPError, URLError, OSError, RuntimeError) as exc:
+        except HTTPError as exc:
+            if exc.code == 416:
+                # 断点已失效（远端文件大小变了）：丢弃后重下，不占用重试次数
+                log(f"{dest.name} 断点已失效，重新下载")
+                part.unlink(missing_ok=True)
+                continue
+            log(f"{dest.name} 第 {attempt} 次下载失败：HTTP {exc.code}: {exc.reason}")
+            if attempt < 3:
+                time.sleep(2)
+        except (URLError, OSError, RuntimeError) as exc:
             log(f"{dest.name} 第 {attempt} 次下载失败：{exc}")
             if attempt < 3:
                 time.sleep(2)
@@ -278,10 +310,9 @@ def main():
         return 1
 
     base_version = torch_version.split("+")[0]
-    # torchaudio 与 torch 必须同源同版本：官方 CUDA 索引里 torchaudio 通常没有
-    # requirements.txt 里那个 CPU 小版本号（如 2.11.1），按 torch 的版本装。
-    audio_version = installed_version("torchaudio") or base_version
-    audio_version = base_version if audio_version.split("+")[0] != base_version else audio_version
+    # torchaudio 必须与 torch 同版本（官方 CUDA 索引里成对发布）。已装的 CPU 版
+    # 可能是 2.11.1 这种小版本，CUDA 索引里没有对应轮子，所以按 torch 的版本取。
+    audio_version = base_version
 
     house = wheelhouse()
     house.mkdir(parents=True, exist_ok=True)

@@ -7,10 +7,14 @@
 
 use serde::Serialize;
 use std::fs;
+#[cfg(not(target_os = "macos"))]
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
 use std::process::Stdio;
+#[cfg(not(target_os = "macos"))]
 use std::sync::mpsc;
+#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
 use crate::state::AppState;
@@ -31,10 +35,9 @@ pub struct NvidiaProbe {
     /// None = 探测没跑成（驱动异常 / 超时）；Some(空) = 确实没有 N 卡
     pub gpus: Option<Vec<GpuInfo>>,
     pub driver_version: Option<String>,
-    /// 驱动支持的 CUDA 版本（`nvidia-smi` 头部），用于挑 torch 的 cuXXX 轮子
-    pub driver_cuda: Option<String>,
 }
 
+#[cfg(not(target_os = "macos"))]
 enum SmiOutcome {
     Output(String),
     Missing,
@@ -45,6 +48,7 @@ enum SmiOutcome {
 ///
 /// 驱动刚装好或显卡处于异常电源状态时它可能卡住，所以放到独立线程里跑，
 /// 超时按「探测失败」处理，绝不阻塞调用方。
+#[cfg(not(target_os = "macos"))]
 fn nvidia_smi(args: &[&str]) -> SmiOutcome {
     let (tx, rx) = mpsc::channel();
     let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -108,10 +112,22 @@ pub fn probe_nvidia() -> NvidiaProbe {
             probe.gpus = Some(gpus);
         }
     }
-    if let SmiOutcome::Output(full) = nvidia_smi(&[]) {
-        probe.driver_cuda = parse_driver_cuda(&full);
-    }
     probe
+}
+
+/// 驱动支持的 CUDA 版本，用于说明「驱动够不够新」。需要再跑一次无参数的
+/// `nvidia-smi`（query 格式里没有这一行），所以只在展示时调用，训练决策路径不碰它。
+#[cfg(not(target_os = "macos"))]
+pub fn probe_driver_cuda() -> Option<String> {
+    match nvidia_smi(&[]) {
+        SmiOutcome::Output(text) => parse_driver_cuda(&text),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn probe_driver_cuda() -> Option<String> {
+    None
 }
 
 /// `nvidia-smi` 头部形如 `| NVIDIA-SMI 560.94    Driver Version: 560.94    CUDA Version: 12.6 |`
@@ -216,26 +232,29 @@ pub fn torch_has_cuda(venv: &Path) -> Option<bool> {
     Some(has_cuda_dll)
 }
 
-/// 训练可用的显存档位；只有装了 CUDA 版 torch 才返回，避免「有卡但跑 CPU」时
-/// 用显存推出 CPU 吃不下的大 batch。
-pub fn cuda_training_vram(state: &AppState) -> Option<(u64, u64)> {
-    let venv = installed_venv(state)?;
-    if torch_has_cuda(&venv) != Some(true) {
-        return None;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = state;
+/// 已就绪 venv 里的 torch 是否带 CUDA 后端。只读文件，可以在异步上下文里直接调。
+pub fn torch_cuda_installed(state: &AppState) -> bool {
+    installed_venv(state)
+        .as_ref()
+        .and_then(|venv| torch_has_cuda(venv))
+        == Some(true)
+}
+
+/// 第一块卡的显存（总/空闲 MiB），用于训练参数决策。
+/// Apple Silicon 是统一内存，不存在独立显存，恒返回 None。
+#[cfg(not(target_os = "macos"))]
+pub fn first_vram(probe: &NvidiaProbe) -> Option<(u64, u64)> {
+    let first = probe.gpus.as_ref()?.first()?;
+    if first.total_mib == 0 {
         None
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let first = probe_nvidia().gpus?.into_iter().next()?;
-        if first.total_mib == 0 {
-            return None;
-        }
+    } else {
         Some((first.total_mib, first.free_mib))
     }
+}
+
+#[cfg(target_os = "macos")]
+pub fn first_vram(_probe: &NvidiaProbe) -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(test)]

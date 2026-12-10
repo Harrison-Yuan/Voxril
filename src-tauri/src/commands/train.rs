@@ -1267,7 +1267,15 @@ pub async fn train_model(
     let dataset_mb = crate::resources::audio_size_mb(&exp_path);
     // 装了 CUDA 版 torch 且检测到 N 卡时按显存定 batch 档位，否则沿用内存预算；
     // 「有卡但仍跑 CPU」必须走内存档，否则会开出 CPU 吃不下的大 batch。
-    let gpu_vram = crate::gpu::cuda_training_vram(&state);
+    // nvidia-smi 最长等 4 秒，放阻塞线程里跑，别卡住训练启动。
+    let gpu_vram = if crate::gpu::torch_cuda_installed(&state) {
+        let probe = tokio::task::spawn_blocking(crate::gpu::probe_nvidia)
+            .await
+            .unwrap_or_default();
+        crate::gpu::first_vram(&probe)
+    } else {
+        None
+    };
     let resource_plan = crate::resources::probe().training(dataset_mb, gpu_vram);
     let batch_size = resource_plan.batch_size;
     let cache_data = if resource_plan.cache_data_in_gpu { "1" } else { "0" };

@@ -230,8 +230,11 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
         _workers_from_host = int(os.environ.get("VOXRIL_TRAIN_NUM_WORKERS", "0") or 0)
     except ValueError:
         _workers_from_host = 0
-    _workers_default = 0 if str(device) == "mps" else (2 if str(device) == "cuda" else 0)
-    if str(device) == "mps":
+    # 注意用 device.type 而不是 str(device)：torch.device("cuda", 0) 的字符串形式
+    # 是 "cuda:0"，按 "cuda" 比较恒为 False，会让 CUDA 上拿不到 worker 与 pinned memory。
+    _dev = device.type
+    _workers_default = 0 if _dev == "mps" else (2 if _dev == "cuda" else 0)
+    if _dev == "mps":
         num_workers = min(_workers_from_host, 2)
     elif _workers_from_host > 0:
         num_workers = _workers_from_host
@@ -244,7 +247,7 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
         shuffle=False,
         # RVC 官方在 CUDA 上开 pin_memory，配合下面的 non_blocking 才能让
         # H2D 拷贝与计算重叠；CPU / MPS 上没有收益，关掉省内存。
-        pin_memory=(str(device) == "cuda"),
+        pin_memory=(_dev == "cuda"),
         collate_fn=collate_fn,
         batch_sampler=train_sampler,
         persistent_workers=False,

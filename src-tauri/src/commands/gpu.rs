@@ -51,9 +51,14 @@ pub struct InstallDonePayload {
 
 #[tauri::command]
 pub async fn get_gpu_accel_status(state: State<'_, AppState>) -> Result<GpuAccelStatus, String> {
-    let probe = tokio::task::spawn_blocking(gpu::probe_nvidia)
-        .await
-        .unwrap_or_default();
+    // 两次 nvidia-smi（query + 无参数）都放阻塞线程，别占住异步运行时
+    let (probe, driver_cuda) = tokio::task::spawn_blocking(|| {
+        let probe = gpu::probe_nvidia();
+        let cuda = gpu::probe_driver_cuda();
+        (probe, cuda)
+    })
+    .await
+    .unwrap_or_default();
     let venv = gpu::installed_venv(&state);
     let torch_version = venv.as_ref().and_then(|v| gpu::dist_version(v, "torch"));
     let torch_backend = match venv.as_ref().and_then(|v| gpu::torch_has_cuda(v)) {
@@ -65,7 +70,7 @@ pub async fn get_gpu_accel_status(state: State<'_, AppState>) -> Result<GpuAccel
         probe_failed: probe.gpus.is_none(),
         gpus: probe.gpus.unwrap_or_default(),
         driver_version: probe.driver_version,
-        driver_cuda: probe.driver_cuda,
+        driver_cuda,
         torch_version,
         torch_backend: torch_backend.to_string(),
         venv_ready: venv.is_some(),
