@@ -58,6 +58,22 @@ export const models = {
     'models.delete_base_q': '确定要删除 "{name}" 吗？{tail}',
     'models.base_deleted': '基础模型已删除',
 
+    // ── GPU 加速（CUDA 版 PyTorch）──
+    'gpu.enabled_title': 'GPU 加速已启用',
+    'gpu.enabled_desc': '训练将使用 {name}（{vram}GB 显存），已按显卡自动启用 AMP 半精度与显存档 batch。',
+    'gpu.available_title': '检测到 {name}，可启用 GPU 加速训练',
+    'gpu.available_desc': '当前 PyTorch 是 CPU 版，训练只能在 CPU 上跑。安装 CUDA 版 PyTorch（约 2–3GB）后，训练会自动使用显卡，并按显存匹配 batch 与半精度。',
+    'gpu.available_hint': '从 PyTorch 官方索引下载，支持断点续传；中途失败可重新点击继续。',
+    'gpu.install': '安装 GPU 加速',
+    'gpu.installing': '安装中...',
+    'gpu.preparing': '准备安装...',
+    'gpu.downloading': '正在下载 CUDA 版 PyTorch...',
+    'gpu.install_confirm_title': '安装 CUDA 版 PyTorch',
+    'gpu.install_confirm_desc': '将按显卡驱动支持的 CUDA 版本下载官方轮子（约 2–3GB），并替换当前 CPU 版 PyTorch。',
+    'gpu.install_confirm_hint': '安装完成后立即生效，无需重启应用；下载期间请勿关闭应用。',
+    'gpu.install_error': '安装启动失败: {msg}',
+    'gpu.probe_failed': '检测到 NVIDIA 驱动异常，暂时读不到显卡信息；请更新驱动后重试。',
+
     // ── 导入声音模型 ──
     'models.source_required': '请输入模型下载链接或本地路径',
     'models.name_required': '请输入模型名称',
@@ -132,6 +148,22 @@ export const models = {
     'models.batch_deleted': 'Batch deleted, {size} moved to the trash',
     'models.delete_base_q': 'Delete "{name}"? {tail}',
     'models.base_deleted': 'Base model deleted',
+
+    // ── GPU acceleration (CUDA PyTorch) ──
+    'gpu.enabled_title': 'GPU acceleration enabled',
+    'gpu.enabled_desc': 'Training will use {name} ({vram}GB VRAM) with AMP fp16 and VRAM-based batch size chosen automatically.',
+    'gpu.available_title': 'Detected {name} — GPU training is available',
+    'gpu.available_desc': 'PyTorch is currently the CPU build, so training runs on CPU. Install the CUDA build (about 2–3GB) and training will use the GPU with VRAM-aware batch size and fp16.',
+    'gpu.available_hint': 'Downloaded from the official PyTorch index with resume support; if it fails, click again to continue.',
+    'gpu.install': 'Install GPU acceleration',
+    'gpu.installing': 'Installing...',
+    'gpu.preparing': 'Preparing...',
+    'gpu.downloading': 'Downloading CUDA PyTorch...',
+    'gpu.install_confirm_title': 'Install CUDA PyTorch',
+    'gpu.install_confirm_desc': 'Downloads the official wheel matching your driver CUDA version (about 2–3GB) and replaces the current CPU build.',
+    'gpu.install_confirm_hint': 'Takes effect immediately after install, no restart needed. Do not close the app while downloading.',
+    'gpu.install_error': 'Failed to start the installation: {msg}',
+    'gpu.probe_failed': 'NVIDIA driver lookup failed, so GPU details are unavailable. Update the driver and try again.',
 
     // ── 导入声音模型 ──
     'models.source_required': 'Enter a model download URL or a local path',

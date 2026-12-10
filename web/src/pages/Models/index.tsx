@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Typography, Space, Button, Table, Modal, Input, message, Progress, Tag, Alert, Tabs } from 'antd'
 import { listen } from '@tauri-apps/api/event'
-import { AppstoreOutlined, DownloadOutlined, DeleteOutlined, CloudDownloadOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, DownloadOutlined, DeleteOutlined, CloudDownloadOutlined, CheckCircleOutlined, CloseCircleOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { inferApi } from '@/api/infer'
 import type { BaseModelStatus as BaseModelStatusType } from '@/api/infer'
+import { gpuApi } from '@/api/env'
+import type { GpuAccelStatus } from '@/api/env'
 import { workspaceApi } from '@/api/workspace'
 import { useModelDownloadStore } from '@/store/modelDownloadStore'
 import { trainApi } from '@/pages/Train/services/trainApi'
@@ -96,6 +98,20 @@ export default function ModelsPage() {
   const [storagePaths, setStoragePaths] = useState<string[]>([])
   const [activeTab, setActiveTab] = useState('all')
 
+  // GPU 加速（CUDA 版 PyTorch）：有 N 卡但 torch 是 CPU 版时提示安装
+  const [gpu, setGpu] = useState<GpuAccelStatus | null>(null)
+  const [gpuInstalling, setGpuInstalling] = useState(false)
+  const [gpuPercent, setGpuPercent] = useState<number | null>(null)
+  const [gpuLog, setGpuLog] = useState('')
+
+  /** GPU 状态单独拉取：nvidia-smi 探测最长等 4 秒，不阻塞模型列表渲染。 */
+  const loadGpu = async () => {
+    const status = await gpuApi.getStatus().catch(() => null)
+    if (!status) return
+    setGpu(status)
+    setGpuInstalling(status.installing)
+  }
+
   // Import modal
   const [isImportVisible, setIsImportVisible] = useState(false)
   const [importSource, setImportSource] = useState('')
@@ -123,6 +139,7 @@ export default function ModelsPage() {
 
   useEffect(() => {
     loadAll()
+    void loadGpu()
   }, [])
 
   // 启动自检整批下载结束后刷新模型状态（进度本身由全局订阅实时同步）
@@ -144,6 +161,41 @@ export default function ModelsPage() {
     }, 600)
     return () => clearTimeout(timer)
   }, [completedAt])
+
+  // GPU 加速安装：进度与结果由后端事件推送，页面重进也能恢复「安装中」状态
+  useEffect(() => {
+    let unLog: (() => void) | undefined
+    let unDone: (() => void) | undefined
+    gpuApi
+      .onLog((payload) => {
+        if (payload.percent !== null) setGpuPercent(payload.percent)
+        setGpuLog(payload.message)
+        setGpuInstalling(true)
+      })
+      .then((fn) => {
+        unLog = fn
+      })
+    gpuApi
+      .onDone((done) => {
+        setGpuInstalling(false)
+        setGpuPercent(null)
+        if (done.ok) {
+          setGpuLog('')
+          message.success(done.message)
+          void loadGpu()
+          void loadAll(true)
+        } else {
+          message.error(done.message)
+        }
+      })
+      .then((fn) => {
+        unDone = fn
+      })
+    return () => {
+      unLog?.()
+      unDone?.()
+    }
+  }, [])
 
   const loadAll = async (silent = false) => {
     if (!silent) {
@@ -396,6 +448,34 @@ export default function ModelsPage() {
     }
   }
 
+  const handleInstallGpu = () => {
+    if (gpuInstalling) return
+    Modal.confirm({
+      title: t('gpu.install_confirm_title'),
+      content: (
+        <Space orientation="vertical" size={6} style={{ marginTop: 12 }}>
+          <Text>{t('gpu.install_confirm_desc')}</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {t('gpu.install_confirm_hint')}
+          </Text>
+        </Space>
+      ),
+      okText: t('gpu.install'),
+      cancelText: t('common.cancel'),
+      onOk: async () => {
+        setGpuInstalling(true)
+        setGpuPercent(null)
+        setGpuLog(t('gpu.preparing'))
+        try {
+          await gpuApi.install()
+        } catch (e) {
+          setGpuInstalling(false)
+          message.error(t('gpu.install_error', { msg: String(e) }))
+        }
+      },
+    })
+  }
+
   const baseModelMissing = baseModels.some((m) => !m.exists)
 
   const columns = [
@@ -560,6 +640,67 @@ export default function ModelsPage() {
           <Text type="secondary">{t('models.loading_paths')}</Text>
         )}
       </div>
+
+      {/* GPU 加速（CUDA 版 PyTorch）：有 N 卡但装的是 CPU 版时提示安装 */}
+      {gpu && gpu.probe_failed && (
+        <Alert type="warning" showIcon message={t('gpu.probe_failed')} />
+      )}
+      {gpu && gpu.gpus.length > 0 &&
+        (gpu.torch_backend === 'cuda' ? (
+          <Alert
+            type="success"
+            showIcon
+            icon={<ThunderboltOutlined />}
+            message={t('gpu.enabled_title')}
+            description={t('gpu.enabled_desc', {
+              name: gpu.gpus[0].name,
+              vram: Math.round((gpu.gpus[0].total_mib || 0) / 1024),
+            })}
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            icon={<ThunderboltOutlined />}
+            message={t('gpu.available_title', { name: gpu.gpus[0].name })}
+            description={
+              <Space orientation="vertical" size={2}>
+                <Text style={{ fontSize: 12 }}>{t('gpu.available_desc')}</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('gpu.available_hint')}
+                </Text>
+              </Space>
+            }
+            action={
+              <Button
+                size="small"
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                loading={gpuInstalling}
+                disabled={!gpu.venv_ready}
+                onClick={handleInstallGpu}
+              >
+                {gpuInstalling ? t('gpu.installing') : t('gpu.install')}
+              </Button>
+            }
+          />
+        ))}
+
+      {gpuInstalling && (
+        <div
+          style={{
+            padding: '10px 16px',
+            background: 'var(--color-bg-subtle)',
+            borderRadius: 'var(--radius-lg)',
+            border: '1px solid var(--color-border-subtle)',
+          }}
+        >
+          <Progress percent={gpuPercent ?? 0} status="active" size="small" />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {gpuLog || t('gpu.downloading')}
+          </Text>
+        </div>
+      )}
 
       {/* Batch download missing base models */}
       {baseModelMissing && (

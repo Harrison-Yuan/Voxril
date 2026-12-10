@@ -173,13 +173,21 @@ impl SystemStats {
         plan
     }
 
-    /// 训练：batch_size 与是否把数据集常驻，都按预算和实际数据集体积决定。
+    /// 训练：batch_size 与是否把数据集常驻，按「实际会用的设备」决定。
+    ///
+    /// 传了 `gpu_vram_mb`（调用方确认已装 CUDA 版 torch 且检测到 N 卡）时按显存
+    /// 定档，参考 RVC 官方建议：4G→2、6G→4、8G→6、12G 及以上→8（上限 8 防止
+    /// batch 过大反而拖慢收敛）；否则仍按内存预算算 CPU 档位。
     ///
     /// `dataset_mb` 为训练集目录体积（音频原文件）。缓存进设备后特征张量通常
     /// 是原文件的数倍（44.1k 立体声 float32 vs 压缩音频），所以留 4 倍余量。
-    pub fn training(&self, dataset_mb: u64) -> TrainingPlan {
+    pub fn training(&self, dataset_mb: u64, gpu_vram_mb: Option<(u64, u64)>) -> TrainingPlan {
         let budget = self.budget_mb(0);
-        let batch_size = (budget / TRAIN_MB_PER_BATCH).clamp(1, 8) as i32;
+        // 显存档位预留 2GB 给 CUDA context / cuDNN workspace 与桌面显示
+        let batch_size = match gpu_vram_mb {
+            Some((total, _)) => ((total / 1024).saturating_sub(2)).clamp(1, 8) as i32,
+            None => (budget / TRAIN_MB_PER_BATCH).clamp(1, 8) as i32,
+        };
         let num_workers = if self.avail_mem_mb < 2048 {
             0
         } else {
@@ -189,7 +197,12 @@ impl SystemStats {
             let cap = if cfg!(target_os = "windows") { 2 } else { 4 };
             (self.cpu_cores / 4).clamp(1, cap) as i32
         };
-        let cache_data_in_gpu = budget >= 8192 && dataset_mb.saturating_mul(4) <= budget;
+        let cache_data_in_gpu = match gpu_vram_mb {
+            Some((total, _)) => {
+                total >= 8192 && dataset_mb.saturating_mul(4) <= total.saturating_sub(2048)
+            }
+            None => budget >= 8192 && dataset_mb.saturating_mul(4) <= budget,
+        };
         let plan = TrainingPlan {
             batch_size,
             num_workers,
@@ -199,11 +212,12 @@ impl SystemStats {
             budget_mb: budget,
         };
         log::info!(
-            "[RESOURCE] 训练参数 batch_size={} num_workers={} cache={} threads={} (训练集 {}MB, 预算 {}MB)",
+            "[RESOURCE] 训练参数 batch_size={} num_workers={} cache={} threads={} (设备显存 {:?}MB, 训练集 {}MB, 内存预算 {}MB)",
             plan.batch_size,
             plan.num_workers,
             plan.cache_data_in_gpu,
             plan.threads,
+            gpu_vram_mb.map(|(total, _)| total),
             dataset_mb,
             budget
         );
@@ -466,7 +480,7 @@ mod tests {
             sep.dim_t_scale_pct, 50,
             "内存紧张时应缩短分块：既压峰值内存又更快（实测 401 档 1.95x）"
         );
-        assert_eq!(s.training(600).batch_size, 1);
+        assert_eq!(s.training(600, None).batch_size, 1);
         assert!(
             s.conversion().x_center <= 10,
             "内存紧张时不能给出长分段：{}",
@@ -489,8 +503,8 @@ mod tests {
             "大机器应该用更长的分段：{}",
             conv.x_center
         );
-        assert!(s.training(500).batch_size >= 8);
-        assert!(s.training(500).cache_data_in_gpu);
+        assert!(s.training(500, None).batch_size >= 8);
+        assert!(s.training(500, None).cache_data_in_gpu);
     }
 
     #[test]
@@ -504,8 +518,22 @@ mod tests {
     fn dataset_too_big_disables_cache() {
         let s = stats(32 * 1024, 20 * 1024, 10, None);
         // 预算充足但训练集过大（4 倍余量装不下）→ 不缓存
-        assert!(!s.training(20 * 1024).cache_data_in_gpu);
-        assert!(s.training(300).cache_data_in_gpu);
+        assert!(!s.training(20 * 1024, None).cache_data_in_gpu);
+        assert!(s.training(300, None).cache_data_in_gpu);
+    }
+
+    #[test]
+    fn gpu_vram_uses_rvc_tiers() {
+        let s = stats(16 * 1024, 1400, 8, None);
+        // 显存档位对齐 RVC 官方建议：4G→2、6G→4、8G→6、12G 及以上→8
+        assert_eq!(s.training(600, Some((4096, 3000))).batch_size, 2);
+        assert_eq!(s.training(600, Some((6144, 5000))).batch_size, 4);
+        assert_eq!(s.training(600, Some((8192, 7000))).batch_size, 6);
+        assert_eq!(s.training(600, Some((12288, 11000))).batch_size, 8);
+        assert_eq!(s.training(600, Some((24576, 23000))).batch_size, 8);
+        // 6G 不缓存数据集；8G 且数据集不大才缓存
+        assert!(!s.training(600, Some((6144, 5000))).cache_data_in_gpu);
+        assert!(s.training(600, Some((8192, 7000))).cache_data_in_gpu);
     }
 
     #[test]
@@ -541,7 +569,7 @@ mod tests {
         );
         println!("  分离：{:?}", s.separation());
         println!("  转换：{:?}", s.conversion());
-        println!("  训练(1200MB 数据集)：{:?}", s.training(1200));
+        println!("  训练(1200MB 数据集)：{:?}", s.training(1200, None));
         assert!(s.total_mem_mb > 0);
         assert!(s.avail_mem_mb > 0);
         assert!(s.cpu_cores >= 1);

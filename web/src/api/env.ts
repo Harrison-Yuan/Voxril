@@ -31,6 +31,35 @@ export interface GpuInfo {
   name: string
   /** nvidia-smi 的 memory.total，单位 MiB */
   total_mib: number
+  /** nvidia-smi 的 memory.free，单位 MiB；取不到时为 0 */
+  free_mib?: number
+}
+
+/** GPU 加速（CUDA 版 PyTorch）状态 */
+export interface GpuAccelStatus {
+  /** NVIDIA 显卡清单；空数组 = 没有 N 卡 */
+  gpus: GpuInfo[]
+  /** nvidia-smi 存在但没探成功（驱动异常） */
+  probe_failed: boolean
+  driver_version: string | null
+  /** 驱动支持的 CUDA 版本 */
+  driver_cuda: string | null
+  torch_version: string | null
+  /** 当前 PyTorch 后端：cuda / cpu / unknown */
+  torch_backend: 'cuda' | 'cpu' | 'unknown'
+  venv_ready: boolean
+  installing: boolean
+}
+
+export interface GpuInstallLog {
+  /** 整体进度，未知时为 null（只展示日志） */
+  percent: number | null
+  message: string
+}
+
+export interface GpuInstallDone {
+  ok: boolean
+  message: string
 }
 
 /** 版本与运行环境信息（关于对话框用） */
@@ -97,5 +126,25 @@ export const envApi = {
 
   async restart(): Promise<void> {
     await invoke('restart_app')
+  },
+}
+
+/** GPU 加速（CUDA 版 PyTorch）的状态与按需安装 */
+export const gpuApi = {
+  async getStatus(): Promise<GpuAccelStatus> {
+    return invoke<GpuAccelStatus>('get_gpu_accel_status')
+  },
+
+  /** 触发安装；立即返回，进度与结果通过事件推送 */
+  async install(): Promise<void> {
+    await invoke('install_gpu_accel')
+  },
+
+  async onLog(callback: (log: GpuInstallLog) => void): Promise<() => void> {
+    return listen<GpuInstallLog>('gpu-install-log', (event) => callback(event.payload))
+  },
+
+  async onDone(callback: (done: GpuInstallDone) => void): Promise<() => void> {
+    return listen<GpuInstallDone>('gpu-install-done', (event) => callback(event.payload))
   },
 }

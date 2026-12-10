@@ -285,7 +285,7 @@ Voxril 启动后就停在 **一键翻唱** 页。点一个按钮，它会自动�
 macOS 14（Sonoma）及以上、Apple Silicon（M1–M4）；Windows 10/11 x64。不支持 Intel Mac，也没有 Linux 版。
 
 **需要自己装 Python，或者配独立显卡吗？**
-都不需要。CPython 3.12 已内置；macOS 用 PyTorch MPS 走统一内存，Windows 版默认 CPU 推理，有 NVIDIA 显卡时可以换成 CUDA 版 PyTorch。
+都不需要。CPython 3.12 已内置；macOS 用 PyTorch MPS 走统一内存，Windows 版默认 CPU 推理，有 NVIDIA 显卡时可在「模型管理」页一键安装 CUDA 版 PyTorch（支持断点续传），训练会自动改用 GPU、半精度与显存匹配的 batch。
 
 **训练一个音色需要多少音频？**
 10–30 分钟干净、无伴奏、单人的人声。混响、人声后面垫着音乐、麦克风距离忽远忽近，比数据量少更伤质量。
@@ -333,7 +333,7 @@ macOS 14（Sonoma）及以上、Apple Silicon（M1–M4）；Windows 10/11 x64�
 - **不支持 Intel Mac**：随包 `ffmpeg` 为 arm64，且 PyTorch 加速依赖 Apple Silicon 的 MPS。
 - **6 GB 只是起步**：应用 + 内置 Python 运行时 + 基础模型。训练时数据集、特征缓存和批次权重会额外占用，30 分钟素材约 1–3 GB；长期训练建议预留 20 GB 以上。
 - **8 GB 内存能跑但会慢**：训练和 BS-RoFormer 人声分离最吃内存，内存不足会大量使用交换空间；16 GB 是舒适线。
-- **不需要独立显卡**：macOS 走 PyTorch MPS（统一内存）；Windows 版默认 CPU 推理，有 NVIDIA 显卡可自行换装 CUDA 版 PyTorch 加速。
+- **不需要独立显卡**：macOS 走 PyTorch MPS（统一内存）；Windows 版默认 CPU 推理，有 NVIDIA 显卡可在「模型管理」页一键安装 CUDA 版 PyTorch 加速训练（按驱动选择 cu130 / cu128 / cu126）。
 - **Python 已内置**：随包 CPython 3.12，无需自行安装。
 
 | 平台 | 状态 |

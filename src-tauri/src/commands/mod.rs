@@ -1,4 +1,5 @@
 pub mod about;
+pub mod gpu;
 pub mod workspace;
 pub mod config;
 pub mod download;

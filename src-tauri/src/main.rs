@@ -9,6 +9,7 @@ mod download_settings;
 #[cfg(target_os = "macos")]
 mod dock_menu;
 mod events;
+mod gpu;
 mod model_download;
 mod os_integration;
 mod platform;
@@ -329,6 +330,8 @@ async fn main() {
             commands::update::check_update,
             commands::update::open_url,
             commands::about::get_app_info,
+            commands::gpu::get_gpu_accel_status,
+            commands::gpu::install_gpu_accel,
             commands::env::get_env_status,
             commands::env::get_data_dir_status,
             commands::env::set_data_dir,

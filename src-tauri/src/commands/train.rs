@@ -1265,7 +1265,10 @@ pub async fn train_model(
     // 训练的资源参数由机器实时状态决定：此前 -bs 恒为前端默认值 1、-c 恒为 0，
     // 结果是内存充裕的机器白跑（cache 分支甚至成了死代码），紧张时又容易撑爆。
     let dataset_mb = crate::resources::audio_size_mb(&exp_path);
-    let resource_plan = crate::resources::probe().training(dataset_mb);
+    // 装了 CUDA 版 torch 且检测到 N 卡时按显存定 batch 档位，否则沿用内存预算；
+    // 「有卡但仍跑 CPU」必须走内存档，否则会开出 CPU 吃不下的大 batch。
+    let gpu_vram = crate::gpu::cuda_training_vram(&state);
+    let resource_plan = crate::resources::probe().training(dataset_mb, gpu_vram);
     let batch_size = resource_plan.batch_size;
     let cache_data = if resource_plan.cache_data_in_gpu { "1" } else { "0" };
 

@@ -120,7 +120,41 @@ def _load_pretrain_state(path):
     return state
 
 
+def _prepare_training_device():
+    """打印训练设备，并按 RVC 官方实践决定是否启用 AMP 半精度。
+
+    - CUDA 且算力 ≥7.0（Volta / RTX 20 系及以上）才开 fp16：更老的卡 fp16 反而更慢。
+    - 只改运行时 hps，不动 configs/v2/*.json 模板（推理端仍按 fp32 约定）。
+    """
+    if not torch.cuda.is_available():
+        print(
+            "[train] 未检测到 CUDA，使用 CPU 训练；"
+            "可在「模型管理」页安装 GPU 加速后重试",
+            flush=True,
+        )
+        return
+    name = torch.cuda.get_device_name(0)
+    total_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+    try:
+        major, _minor = torch.cuda.get_device_capability(0)
+    except Exception:
+        major = 0
+    if major >= 7:
+        hps.train.fp16_run = True
+        print(
+            f"[train] 训练设备：CUDA · {name}（{total_gb:.1f} GB 显存）· AMP fp16",
+            flush=True,
+        )
+    else:
+        print(
+            f"[train] 训练设备：CUDA · {name}（{total_gb:.1f} GB 显存）· "
+            "算力不足 7.0，保持 fp32",
+            flush=True,
+        )
+
+
 def main():
+    _prepare_training_device()
     n_gpus = torch.cuda.device_count()
 
     if torch.cuda.is_available() == False and torch.backends.mps.is_available() == True:
@@ -199,13 +233,18 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
     _workers_default = 0 if str(device) == "mps" else (2 if str(device) == "cuda" else 0)
     if str(device) == "mps":
         num_workers = min(_workers_from_host, 2)
+    elif _workers_from_host > 0:
+        num_workers = _workers_from_host
     else:
-        num_workers = _workers_from_host or _workers_default
+        # 宿主显式下发 0（小内存机器）时要尊重它，不能被 `or` 覆盖回默认值
+        num_workers = _workers_default
     train_loader = DataLoader(
         train_dataset,
         num_workers=num_workers,
         shuffle=False,
-        pin_memory=False,
+        # RVC 官方在 CUDA 上开 pin_memory，配合下面的 non_blocking 才能让
+        # H2D 拷贝与计算重叠；CPU / MPS 上没有收益，关掉省内存。
+        pin_memory=(str(device) == "cuda"),
         collate_fn=collate_fn,
         batch_sampler=train_sampler,
         persistent_workers=False,
