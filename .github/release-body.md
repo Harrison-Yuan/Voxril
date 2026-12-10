@@ -1,3 +1,13 @@
+## ⚠️ Windows GPU 加速为实验特性
+
+本版的「GPU 加速」（在「模型管理」页按需安装 CUDA 版 PyTorch）**尚未经拥有 NVIDIA 显卡的 Windows 用户实机验证**，仅通过代码审查与无卡环境测试。
+
+- 无 N 卡或安装失败时不会损坏环境：脚本会回退到 CPU 版 PyTorch，训练继续可用。
+- 若你在带 NVIDIA 显卡的 Windows 上试用，欢迎反馈问题或直接提修复 PR / commit，我们会在下个版本合并。
+- 反馈时请附「关于」对话框里复制的诊断信息（含显卡型号、PyTorch 版本与推理后端）。
+
+---
+
 ## 下载即用
 
 1. 到下方 Assets 下载安装包：macOS 选 `.dmg`，Windows 选 `x64-setup.exe`
@@ -16,7 +26,7 @@
 | 网络 | 首次启动需联网 | 之后可完全离线 |
 
 - 不支持 Intel Mac；Python 已内置，无需自己安装。
-- macOS 走 PyTorch MPS 加速；Windows 版默认 CPU 推理。
+- macOS 走 PyTorch MPS 加速；Windows 版默认 CPU，可在「模型管理」页安装 CUDA 版 PyTorch 启用 GPU 训练（实验特性）。
 
 ## 打不开怎么办（macOS）
 
@@ -27,6 +37,16 @@ xattr -dr com.apple.quarantine /Applications/Voxril.app
 ```
 
 已签名的版本不需要这一步，直接双击即可。
+
+---
+
+## ⚠️ Windows GPU acceleration is experimental
+
+The **GPU acceleration** feature (install CUDA PyTorch from the **Model Management** page) has **not yet been validated on Windows machines with an NVIDIA GPU**. It has only been code-reviewed and tested in a GPU-less environment.
+
+- A failed install will not break your environment: the script falls back to CPU PyTorch, so training keeps working.
+- If you try it on a Windows box with an NVIDIA GPU, issues and fix PRs / commits are very welcome — we'll merge them in the next release.
+- When reporting, please attach the diagnostics copied from the **About** dialog (GPU model, PyTorch version, inference backend).
 
 ---
 
@@ -48,6 +68,6 @@ xattr -dr com.apple.quarantine /Applications/Voxril.app
 | Network | Required on first launch | Fully offline afterwards |
 
 Intel Macs are not supported. Python is bundled; no system Python needed.
-macOS uses PyTorch MPS; the Windows build runs on CPU by default.
+macOS uses PyTorch MPS; the Windows build runs on CPU by default and can enable GPU training by installing CUDA PyTorch from the **Model Management** page (experimental).
 
 Unsigned macOS builds need `xattr -dr com.apple.quarantine /Applications/Voxril.app`.
