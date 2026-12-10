@@ -18,7 +18,9 @@ import { useWorkflowSync } from './hooks/useWorkflowSync'
 import { useI18n } from '@/i18n'
 import { useTrainStore, type WorkflowStage } from '@/store/trainStore'
 import { trainApi } from './services/trainApi'
-import type { ExperimentSummary, ManifestStageStatus, RunManifest, RunUsage } from './services/trainApi'
+import type { ExperimentSummary, ManifestStageStatus, PretrainedModelStatus, RunManifest, RunUsage } from './services/trainApi'
+import { inferApi } from '@/api/infer'
+import { useModelDownloadStore } from '@/store/modelDownloadStore'
 import { formatBytes } from '@/lib/formatBytes'
 import { workspaceApi } from '@/api/workspace'
 import type { StreamStatus } from './hooks/useTrainProgress'
@@ -72,6 +74,13 @@ export default function TrainV2Page() {
   /** 录音向导每完成一次自增，驱动步骤 1 刷新已录段数 */
   const [recordedNonce, setRecordedNonce] = useState(0)
   const [currentExtracting, setCurrentExtracting] = useState<'none' | 'f0' | 'audio'>('none')
+  /** 当前采样率所需的底模状态；null = 未查到（不阻塞界面，交给后端兜底报错） */
+  const [pretrained, setPretrained] = useState<PretrainedModelStatus[] | null>(null)
+  const [pretrainedDownloading, setPretrainedDownloading] = useState(false)
+  /** 任一模型下载完成都重新预检一次，底模补齐后提示会自动消失、训练按钮解锁 */
+  const downloadCompletedAt = useModelDownloadStore((s) => s.completedAt)
+  const pretrainedMissing = useMemo(() => (pretrained ?? []).some((p) => !p.ready), [pretrained])
+
   const logUnlistenRef = useRef<UnlistenFn | null>(null)
   const progressUnlistenRef = useRef<UnlistenFn | null>(null)
   /** 已自动绑定过最近批次的声音名，避免刷新列表时把用户手动选的旧批次顶掉。 */
@@ -162,6 +171,39 @@ export default function TrainV2Page() {
   useEffect(() => {
     setRunExpDir('')
   }, [config.expDir])
+
+  // 采样率或音高开关一变，所需底模就变：立刻重检，别让页面停留在上一个配置的结论上
+  useEffect(() => {
+    let cancelled = false
+    trainApi.checkPretrained(config.sr, config.ifF0).then((res) => {
+      if (!cancelled) setPretrained(res)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [config.sr, config.ifF0, downloadCompletedAt])
+
+  /** 串行补齐缺失底模（后端下载器本身串行，这里排队发起即可）。 */
+  const downloadPretrained = async () => {
+    const targets = (pretrained ?? []).filter((p) => !p.ready).map((p) => p.id)
+    if (!targets.length) return
+    setPretrainedDownloading(true)
+    try {
+      for (const id of targets) {
+        await inferApi.downloadBaseModel(id)
+      }
+      message.success(t('trainStep.pretrained_done'))
+    } catch (error) {
+      message.error(t('trainStep.pretrained_failed', { detail: String(error) }))
+      // 后端失败时只返回 Err、不推送终止事件，store 条目会一直留着；
+      // 不清理的话模型管理页会把该底模永久显示为「下载中」且点不动。
+      const store = useModelDownloadStore.getState()
+      for (const id of targets) store.finishDownload(id)
+    } finally {
+      setPretrainedDownloading(false)
+      trainApi.checkPretrained(config.sr, config.ifF0).then(setPretrained)
+    }
+  }
 
   // 页面上还没有批次时，自动接上该声音的最新批次，保证状态、体积与日志连续
   useEffect(() => {
@@ -1069,7 +1111,10 @@ export default function TrainV2Page() {
         trainEpoch={workflowStatus.trainEpoch}
         totalEpoch={config.totalEpoch}
         running={running && currentStep === 1}
-        canRun={!running && workflowStatus.audio === 'done'}
+        canRun={!running && workflowStatus.audio === 'done' && !pretrainedMissing}
+        pretrained={pretrained}
+        pretrainedDownloading={pretrainedDownloading}
+        onDownloadPretrained={downloadPretrained}
         usage={usage}
         onConfigChange={handleConfigChange}
         onRun={runTrain}

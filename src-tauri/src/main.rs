@@ -355,6 +355,7 @@ async fn main() {
             commands::train::get_run_manifest,
             commands::train::get_run_usage,
             commands::train::get_experiment_path,
+            commands::train::check_pretrained_models,
             commands::train::list_experiments,
             commands::train::start_log_stream,
             commands::train::start_train_progress_stream,

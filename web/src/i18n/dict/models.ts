@@ -17,9 +17,9 @@ export const models = {
     'dep.kim_vocal.name': 'Kim Vocal 2 (清晰人声)',
     'dep.kim_vocal.desc': '人声清晰度优化的 MDX-Net 模型',
     'dep.f0G40k.name': 'RVC v2 Generator f0G40k (预训练)',
-    'dep.f0G40k.desc': '训练必需，提供 Generator 初始权重',
     'dep.f0D40k.name': 'RVC v2 Discriminator f0D40k (预训练)',
-    'dep.f0D40k.desc': '训练必需，提供 Discriminator 初始权重',
+    'dep.f0G40k.desc': '40k 采样率训练必需；换 32k / 48k 需另外一对底模',
+    'dep.f0D40k.desc': '40k 采样率训练必需；换 32k / 48k 需另外一对底模',
 
     // ── 依赖下载 ──
     'dep.download_done': '{name} 下载完成',
@@ -92,9 +92,9 @@ export const models = {
     'dep.kim_vocal.name': 'Kim Vocal 2 (clean vocals)',
     'dep.kim_vocal.desc': 'MDX-Net model tuned for vocal clarity',
     'dep.f0G40k.name': 'RVC v2 Generator f0G40k (pretrained)',
-    'dep.f0G40k.desc': 'Required for training; provides initial Generator weights',
     'dep.f0D40k.name': 'RVC v2 Discriminator f0D40k (pretrained)',
-    'dep.f0D40k.desc': 'Required for training; provides initial Discriminator weights',
+    'dep.f0G40k.desc': 'Required to train at 40k; 32k / 48k need their own pair',
+    'dep.f0D40k.desc': 'Required to train at 40k; 32k / 48k need their own pair',
 
     // ── 依赖下载 ──
     'dep.download_done': '{name} downloaded',

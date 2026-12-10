@@ -191,6 +191,57 @@ fn looks_like_torch_save(path: &Path) -> bool {
     buf == *b"PK\x03\x04" || (buf[0] == 0x80 && (2..=5).contains(&buf[1]))
 }
 
+// ───────────────────────── 预训练底模 ─────────────────────────
+//
+// 底模按「采样率 × 是否用音高」共 12 个，文件名为 `assets/pretrained_v2/{id}.pth`；
+// id 必须与 tools/check_download_models.py 的 PRETRAINED_MODELS 键保持一致，
+// 否则前端拿着这里的 id 去下载会查不到条目。改一处要同步改另一处。
+
+/// 某个训练配置所需的两个底模 id（Generator、Discriminator）。
+pub(crate) fn pretrained_model_ids(sr: &str, if_f0: bool) -> [String; 2] {
+    let rate = sr.trim().trim_end_matches('k');
+    let prefix = if if_f0 { "f0" } else { "" };
+    [format!("{prefix}G{rate}k"), format!("{prefix}D{rate}k")]
+}
+
+fn pretrained_path(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("assets").join("pretrained_v2").join(format!("{id}.pth"))
+}
+
+/// 单个底模的就绪状态；`ready` 为 false 时需要（重新）下载。
+#[derive(Debug, Clone, Serialize)]
+pub struct PretrainedModelStatus {
+    pub id: String,
+    pub exists: bool,
+    /// 文件存在且看起来是完整的 torch 存档
+    pub ready: bool,
+    pub bytes: i64,
+}
+
+/// 开训前的底模预检：供训练页提前给出「下载所需底模」入口，而不是等点了才报错。
+#[tauri::command]
+pub async fn check_pretrained_models(
+    sr: String,
+    if_f0: bool,
+    state: State<'_, AppState>,
+) -> Result<Vec<PretrainedModelStatus>, String> {
+    let data_dir = state.data_dir.clone();
+    let ids = pretrained_model_ids(&sr, if_f0);
+    Ok(ids
+        .iter()
+        .map(|id| {
+            let path = pretrained_path(&data_dir, id);
+            let exists = path.is_file();
+            PretrainedModelStatus {
+                id: id.clone(),
+                ready: exists && looks_like_torch_save(&path),
+                exists,
+                bytes: std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0),
+            }
+        })
+        .collect())
+}
+
 /// 创建批次：建工作位目录、写 run.json。数据集指纹在此一次性计算。
 fn create_batch(
     workspace_root: &Path,
@@ -1184,43 +1235,31 @@ pub async fn train_model(
         }
     }
 
-    let pretrained_g_default = if config.if_f0 {
-        format!("assets/pretrained_v2/f0G{}k.pth", config.sr.trim_end_matches('k'))
-    } else {
-        format!("assets/pretrained_v2/G{}k.pth", config.sr.trim_end_matches('k'))
-    };
-    let pretrained_d_default = if config.if_f0 {
-        format!("assets/pretrained_v2/f0D{}k.pth", config.sr.trim_end_matches('k'))
-    } else {
-        format!("assets/pretrained_v2/D{}k.pth", config.sr.trim_end_matches('k'))
-    };
-    let pretrained_g_path = state.data_dir.join(&pretrained_g_default);
-    let pretrained_d_path = state.data_dir.join(&pretrained_d_default);
+    // 底模缺失不再是「报个错让用户自己去模型管理找」：训练页会预检并在缺时直接给下载入口，
+    // 这里只作兜底（例如绕过界面直接调用，或预检之后文件被外部删掉）。
+    let needed = pretrained_model_ids(&config.sr, config.if_f0);
+    let pretrained_paths: Vec<PathBuf> = needed
+        .iter()
+        .map(|id| pretrained_path(&state.data_dir, id))
+        .collect();
     let mut missing = Vec::new();
-    if !pretrained_g_path.exists() {
-        missing.push(format!("预训练 Generator: {}", pretrained_g_path.display()));
-    }
-    if !pretrained_d_path.exists() {
-        missing.push(format!("预训练 Discriminator: {}", pretrained_d_path.display()));
-    }
-    if !missing.is_empty() {
-        return Err(format!(
-            "底模缺失，无法开始训练！请前往「模型管理」页面下载以下文件：\n{}",
-            missing.join("\n")
-        ));
-    }
-    // 底模必须是完整 torch 存档：空文件/半截下载会在 Python 侧静默失败
-    for (label, path) in [
-        ("预训练 Generator", &pretrained_g_path),
-        ("预训练 Discriminator", &pretrained_d_path),
-    ] {
-        if !looks_like_torch_save(path) {
+    for (id, path) in needed.iter().zip(&pretrained_paths) {
+        if !path.exists() {
+            missing.push(id.clone());
+        } else if !looks_like_torch_save(path) {
             return Err(format!(
-                "{} 不是有效的 torch 权重（文件为空或已损坏），请重新下载：{}",
-                label,
+                "预训练底模 {} 不是有效的 torch 权重（文件为空或已损坏），请重新下载：{}",
+                id,
                 path.display()
             ));
         }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "底模缺失，无法开始训练！当前采样率 {} 需要：{}。可在训练页直接下载，或前往「模型管理」页面获取。",
+            config.sr,
+            missing.join("、")
+        ));
     }
 
     // 训练的资源参数由机器实时状态决定：此前 -bs 恒为前端默认值 1、-c 恒为 0，
@@ -1244,9 +1283,9 @@ pub async fn train_model(
         "-se".to_string(),
         config.save_epoch.to_string(),
         "-pg".to_string(),
-        pretrained_g_path.to_string_lossy().to_string(),
+        pretrained_paths[0].to_string_lossy().to_string(),
         "-pd".to_string(),
-        pretrained_d_path.to_string_lossy().to_string(),
+        pretrained_paths[1].to_string_lossy().to_string(),
         "-l".to_string(),
         if config.if_save_latest { "1" } else { "0" }.to_string(),
         "-c".to_string(),

@@ -118,7 +118,28 @@ export interface TrainConfig {
   if_save_every_weights: boolean
 }
 
+/** 底模预检结果，与 Rust 侧 PretrainedModelStatus 对应。 */
+export interface PretrainedModelStatus {
+  id: string
+  exists: boolean
+  /** 文件存在且看起来是完整的 torch 存档 */
+  ready: boolean
+  bytes: number
+}
+
 export const trainApi = {
+  /**
+   * 开训前预检底模：返回当前「采样率 + 是否用音高」所需的两个底模状态。
+   * 纯磁盘检查，不依赖 Python 环境；失败时返回 null，调用方按「未知」处理、不阻塞界面。
+   */
+  async checkPretrained(sr: string, ifF0: boolean): Promise<PretrainedModelStatus[] | null> {
+    try {
+      return await invoke<PretrainedModelStatus[]>('check_pretrained_models', { sr, ifF0 })
+    } catch {
+      return null
+    }
+  },
+
   async existsByBackend(path: string): Promise<boolean> {
     try {
       const result = await invoke<{ exists: boolean }>('file_exists', { path })

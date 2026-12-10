@@ -1,9 +1,10 @@
-import { Card, Slider, Switch, Button, Space, Typography, Row, Col, Alert, Tag, Divider, Collapse } from 'antd'
-import { DeleteOutlined, ThunderboltOutlined, ApartmentOutlined } from '@ant-design/icons'
+import { Card, Slider, Switch, Button, Space, Typography, Row, Col, Alert, Tag, Divider, Collapse, Progress } from 'antd'
+import { DeleteOutlined, ThunderboltOutlined, ApartmentOutlined, DownloadOutlined } from '@ant-design/icons'
 import type { WorkflowStage } from '@/store/trainStore'
 import type { ExperimentConfig } from '../hooks/useExperimentConfig'
-import type { RunUsage } from '../services/trainApi'
+import type { PretrainedModelStatus, RunUsage } from '../services/trainApi'
 import { formatBytes } from '@/lib/formatBytes'
+import { useModelDownloadStore } from '@/store/modelDownloadStore'
 import { useI18n } from '@/i18n'
 
 const { Text } = Typography
@@ -18,6 +19,10 @@ interface TrainModelStepProps {
   running: boolean
   canRun: boolean
   usage?: RunUsage | null
+  /** 底模预检结果；null 表示还没查出结果（不阻塞训练，仅不显示提示） */
+  pretrained?: PretrainedModelStatus[] | null
+  pretrainedDownloading?: boolean
+  onDownloadPretrained?: () => void
   onConfigChange: (values: Partial<ExperimentConfig>) => void
   onRun: () => void
   onStop: () => void
@@ -54,6 +59,9 @@ export const TrainModelStep = ({
   running,
   canRun,
   usage,
+  pretrained,
+  pretrainedDownloading,
+  onDownloadPretrained,
   onConfigChange,
   onRun,
   onStop,
@@ -61,6 +69,20 @@ export const TrainModelStep = ({
   onClearTraining,
 }: TrainModelStepProps) => {
   const { t } = useI18n()
+
+  // Generator 约 70MB、Discriminator 约 136MB；只用于「还要下多少」的估算，不追求精确
+  const estimateBytes = (id: string) => (id.includes('G') ? 74_000_000 : 143_000_000)
+  const missingPretrained = (pretrained ?? []).filter((p) => !p.ready)
+  const missingIds = missingPretrained.map((p) => p.id)
+
+  // 进度取全局下载 store；但「是否下载中」只看父组件的状态 ——
+  // 下载失败时后端不会推送终止事件，store 里的条目会一直留着，
+  // 若据此判定就会永久卡在进度条、连重试按钮都出不来。
+  const downloads = useModelDownloadStore((s) => s.downloads)
+  const activeDownloads = downloads.filter((d) => missingIds.includes(d.id))
+  const downloading = Boolean(pretrainedDownloading)
+  const pretrainedPercent = activeDownloads.length ? Math.round(activeDownloads.reduce((sum, d) => sum + Math.max(d.percent, 0), 0) / activeDownloads.length) : 0
+
   const getButtonText = () => {
     if (trainEpoch > 0 && trainEpoch < totalEpoch) return t('train.retrain')
     if (trainStatus === 'done') return t('trainStep.rerun_train')
@@ -106,6 +128,35 @@ export const TrainModelStep = ({
         style={{ marginBottom: 16 }}
         message={featuresStatus === 'done' ? t('trainStep.features_done_msg') : t('trainStep.step_required', { n: 3, stage: t('trainStep.feature_extract') })}
       />
+
+      {missingPretrained.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={missingPretrained.some((p) => p.exists) ? t('trainStep.pretrained_broken_title') : t('trainStep.pretrained_missing_title', { sr: config.sr })}
+          description={
+            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Text style={{ fontSize: 12 }}>
+                {t('trainStep.pretrained_missing_desc', {
+                  ids: missingPretrained.map((p) => p.id).join('、'),
+                  size: formatBytes(missingPretrained.reduce((sum, p) => sum + estimateBytes(p.id), 0)),
+                })}
+              </Text>
+              {downloading ? (
+                <>
+                  <Progress percent={pretrainedPercent} status={pretrainedPercent > 0 ? 'active' : 'normal'} />
+                  <Text style={{ fontSize: 12 }}>{t('trainStep.pretrained_downloading')}</Text>
+                </>
+              ) : (
+                <Button size="small" type="primary" ghost icon={<DownloadOutlined />} onClick={onDownloadPretrained}>
+                  {t('trainStep.pretrained_download')}
+                </Button>
+              )}
+            </Space>
+          }
+        />
+      )}
 
       <Row gutter={16}>
         <Col span={12}>

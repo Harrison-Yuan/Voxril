@@ -50,6 +50,42 @@ else:
 
 PRETRAINED_DIR = ASSETS_DIR / "pretrained_v2"
 
+
+def _pretrained(model_id, sha256, size_bytes, min_mb):
+    """RVC v2 预训练底模条目。
+
+    校验和取自 huggingface 的 LFS oid（与训练页 `assets/pretrained_v2/{id}.pth`
+    的命名一一对应）；`min_mb` 刻意留了余量，只用来挡住明显半截的文件，
+    真正的完整性由 sha256 判定。
+    """
+    return {
+        "path": PRETRAINED_DIR / f"{model_id}.pth",
+        "repo": "lj1995/VoiceConversionWebUI",
+        "file": f"pretrained_v2/{model_id}.pth",
+        "sha256": sha256,
+        "min_mb": min_mb,
+        "size": size_bytes,
+        "name": f"RVC v2 预训练 {model_id}",
+    }
+
+
+# 12 个底模 = {G,D} × {f0,非f0} × {32k,40k,48k}。模型管理页只展示训练默认要的
+# f0G40k / f0D40k 两项；其余采样率由训练页在缺文件时按需静默下载。
+PRETRAINED_MODELS = {
+    "f0G32k": _pretrained("f0G32k", "2332611297b8d88c7436de8f17ef5f07a2119353e962cd93cda5806d59a1133d", 73950049, 60),
+    "f0G40k": _pretrained("f0G40k", "3b2c44035e782c4b14ddc0bede9e2f4a724d025cd073f736d4f43708453adfcb", 73106273, 60),
+    "f0G48k": _pretrained("f0G48k", "b5d51f589cc3632d4eae36a315b4179397695042edc01d15312e1bddc2b764a4", 75465569, 60),
+    "f0D32k": _pretrained("f0D32k", "bd7134e7793674c85474d5145d2d982e3c5d8124fc7bb6c20f710ed65808fa8a", 142875703, 100),
+    "f0D40k": _pretrained("f0D40k", "6b6ab091e70801b28e3f41f335f2fc5f3f35c75b39ae2628d419644ec2b0fa09", 142875703, 100),
+    "f0D48k": _pretrained("f0D48k", "2269b73c7a4cf34da09aea99274dabf99b2ddb8a42cbfb065fb3c0aa9a2fc748", 142875703, 100),
+    "G32k": _pretrained("G32k", "869b26a47f75168d6126f64ac39e6de5247017a8658cfd68aca600f7323efb9f", 73811639, 60),
+    "G40k": _pretrained("G40k", "a3843da7fde33db1dab176146c70d6c2df06eafe9457f4e3aa10024e9c6a4b69", 72959671, 60),
+    "G48k": _pretrained("G48k", "2e2b1581a436d07a76b10b9d38765f64aa02836dc65c7dee1ce4140c11ea158b", 75318967, 60),
+    "D32k": _pretrained("D32k", "d8043378cc6619083d385f5a045de09b83fb3bf8de45c433ca863b71723ac3ca", 142875703, 100),
+    "D40k": _pretrained("D40k", "471378e894e7191f89a94eda8288c5947b16bbe0b10c3f1f17efdb7a1d998242", 142875703, 100),
+    "D48k": _pretrained("D48k", "db01094a93c09868a278e03dafe8bb781bfcc1a5ba8df168c948bf9168c84d82", 142875703, 100),
+}
+
 MODELS = {
     "hubert": {
         # vec-768-layer-12.onnx: RVC v2 标准特征提取模型，输出 768 维
@@ -79,22 +115,9 @@ MODELS = {
         "min_mb": 35,
         "name": "FCPE (F0 音高提取 ONNX，直播实时)",
     },
-    "f0G40k": {
-        "path": PRETRAINED_DIR / "f0G40k.pth",
-        "repo": "lj1995/VoiceConversionWebUI",
-        "file": "pretrained_v2/f0G40k.pth",
-        "sha256": "3b2c44035e782c4b14ddc0bede9e2f4a724d025cd073f736d4f43708453adfcb",
-        "min_mb": 60,
-        "name": "RVC v2 Generator f0G40k (预训练)",
-    },
-    "f0D40k": {
-        "path": PRETRAINED_DIR / "f0D40k.pth",
-        "repo": "lj1995/VoiceConversionWebUI",
-        "file": "pretrained_v2/f0D40k.pth",
-        "sha256": "6b6ab091e70801b28e3f41f335f2fc5f3f35c75b39ae2628d419644ec2b0fa09",
-        "min_mb": 100,
-        "name": "RVC v2 Discriminator f0D40k (预训练)",
-    },
+    # 训练默认底模（40k + f0）：定义取 PRETRAINED_MODELS，避免两处校验和漂移
+    "f0G40k": {**PRETRAINED_MODELS["f0G40k"], "name": "RVC v2 Generator f0G40k (预训练)"},
+    "f0D40k": {**PRETRAINED_MODELS["f0D40k"], "name": "RVC v2 Discriminator f0D40k (预训练)"},
 }
 
 UVR_REPO = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models"
@@ -152,6 +175,11 @@ UVR_MODELS_DEF = {
 
 _probe_cache = {}
 _gh_probe_cache = {}
+
+
+def downloadable(model_id):
+    """按 id 取可下载条目：基础依赖、全部底模、UVR 分离模型共用同一套下载入口。"""
+    return MODELS.get(model_id) or PRETRAINED_MODELS.get(model_id) or UVR_MODELS_DEF.get(model_id)
 
 
 def _probe(url, timeout=4):
@@ -237,7 +265,7 @@ def _gh_urls(url):
 
 
 def _model_urls(model_key):
-    info = MODELS[model_key]
+    info = downloadable(model_key)
     urls = _hf_urls(info["repo"], info["file"])
     for repo, path in info.get("fallbacks", []):
         urls.extend(_hf_urls(repo, path))
@@ -536,7 +564,7 @@ def dl_file(urls, dest, min_mb=0, sha256=None):
 
 def _model_begin(model_key):
     """标记当前正在处理的模型，供上层把日志归属到对应模型并展示其名称。"""
-    info = MODELS.get(model_key) or UVR_MODELS_DEF.get(model_key) or {}
+    info = downloadable(model_key) or {}
     payload = json.dumps(
         {"id": model_key, "name": info.get("name", model_key)},
         ensure_ascii=False,
@@ -615,17 +643,17 @@ def get_status():
 
 
 def download_specific(model_id):
-    if model_id not in MODELS and model_id not in UVR_MODELS_DEF:
+    info = downloadable(model_id)
+    if info is None:
         print(f"Unknown model id: {model_id}", flush=True)
         sys.exit(1)
     _model_begin(model_id)
     try:
-        if model_id in MODELS:
-            info = MODELS[model_id]
+        if model_id in UVR_MODELS_DEF and model_id not in MODELS and model_id not in PRETRAINED_MODELS:
+            download_uvr_model(model_id)
+        else:
             dl_file(_model_urls(model_id), info["path"],
                     min_mb=info.get("min_mb", 0), sha256=info.get("sha256"))
-        else:
-            download_uvr_model(model_id)
     finally:
         _model_end(model_id)
 
@@ -659,8 +687,8 @@ def clean_stale():
                 except OSError:
                     pass
 
-    # 清理小于 min_mb 的模型文件（不完整下载）
-    for info in MODELS.values():
+    # 清理小于 min_mb 的模型文件（不完整下载）；底模含其余采样率，一并覆盖
+    for info in [*MODELS.values(), *PRETRAINED_MODELS.values()]:
         path = info["path"]
         min_mb = info.get("min_mb", 0)
         if path.exists() and min_mb > 0:
@@ -681,7 +709,7 @@ def clean_stale():
                 cleaned += 1
 
     # 清理内容为 HTML 的模型文件（下载到错误页面）
-    for info in MODELS.values():
+    for info in [*MODELS.values(), *PRETRAINED_MODELS.values()]:
         path = info["path"]
         if path.exists() and path.stat().st_size < 1024 * 1024:
             try:
