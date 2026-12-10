@@ -26,6 +26,13 @@ export interface MigrateProgress {
   message: string
 }
 
+/** 独立显卡（后端只探测 NVIDIA，torch 官方 CUDA 轮子只支持它） */
+export interface GpuInfo {
+  name: string
+  /** nvidia-smi 的 memory.total，单位 MiB */
+  total_mib: number
+}
+
 /** 版本与运行环境信息（关于对话框用） */
 export interface AppInfo {
   app_name: string
@@ -40,6 +47,12 @@ export interface AppInfo {
   python_version: string | null
   torch_version: string | null
   ffmpeg_version: string | null
+  /** NVIDIA 显卡；null = 探测没跑成，空数组 = 确实没有 N 卡 */
+  nvidia_gpus: GpuInfo[] | null
+  /** 已安装的 PyTorch 是否自带 CUDA 后端；torch 未安装时 null */
+  torch_cuda: boolean | null
+  /** 实际会用的推理后端：cuda / mps / cpu */
+  accelerator: string
   data_dir: string
   workspace_root: string
 }

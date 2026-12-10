@@ -68,7 +68,9 @@ gh release download <tag> -p "latest-*.json" -D /tmp/chk && cat /tmp/chk/latest-
 用户端可自查：设置 → 关于 → 「版本信息」（或 macOS 菜单栏 Voxril → 关于 Voxril），
 对话框里的「更新渠道」就是 endpoint 里 `{{target}}` 取的值，直接对应
 `latest-<那个值>.json`。报障时点「复制诊断信息」能一次带走版本、渠道、
-系统、WebView、Python / PyTorch / FFmpeg 与目录路径。
+系统、显卡与推理后端（CPU / CUDA / MPS）、WebView、Python / PyTorch / FFmpeg
+与目录路径。显卡一行同时说明「有没有 N 卡」和「装的是哪种 torch」，
+用来区分「机器没卡」与「有卡但装的是 CPU 轮子」这两种完全不同的问题。
 
 收不到更新提示，通常是这三类原因，按顺序排：
 

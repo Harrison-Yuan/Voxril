@@ -1,11 +1,13 @@
 //! 版本与运行环境信息。
 //!
 //! 面向两个场景：用户自查当前装的是什么版本，以及报障时一键复制完整诊断文本。
-//! 读取策略上刻意避开进程启动——Python 版本读 `pyvenv.cfg`、依赖版本扫
-//! `*.dist-info` 目录名，只有 ffmpeg 必须执行一次 `--version`，并且带超时兜底。
+//! 读取策略上刻意避开 Python 进程启动——Python 版本读 `pyvenv.cfg`、依赖版本扫
+//! `*.dist-info` 目录名、torch 是否带 CUDA 看安装形态；只有 ffmpeg 与 nvidia-smi
+//! 需要执行外部命令，两者都带超时兜底，探不到就当未知。
 
 use serde::Serialize;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
@@ -13,6 +15,15 @@ use tokio::time::timeout;
 
 use crate::platform;
 use crate::state::AppState;
+
+/// 独立显卡（只探测 NVIDIA：torch 官方 CUDA 轮子只支持它，
+/// AMD 的 DirectML 路径在本项目不可用）。
+#[derive(Clone, Serialize)]
+pub struct GpuInfo {
+    pub name: String,
+    /// `nvidia-smi` 的 memory.total，单位 MiB
+    pub total_mib: u64,
+}
 
 #[derive(Clone, Serialize)]
 pub struct AppInfo {
@@ -33,6 +44,13 @@ pub struct AppInfo {
     pub torch_version: Option<String>,
     /// 伴生 ffmpeg 版本，取不到时 None
     pub ffmpeg_version: Option<String>,
+    /// 机内 NVIDIA 显卡。None = 探测没跑成（超时等），空数组 = 确实没有 N 卡。
+    /// 与「无卡」区分开，免得 nvidia-smi 偶发慢就把有卡的机器说成没卡。
+    pub nvidia_gpus: Option<Vec<GpuInfo>>,
+    /// 已安装的 PyTorch 是否自带 CUDA 后端；torch 未安装时 None
+    pub torch_cuda: Option<bool>,
+    /// 实际会用的推理后端：cuda / mps / cpu
+    pub accelerator: String,
     pub data_dir: String,
     pub workspace_root: String,
 }
@@ -118,6 +136,70 @@ async fn ffmpeg_version(project_root: &Path) -> Option<String> {
     Some(version.split_whitespace().next()?.trim_start_matches('v').to_string())
 }
 
+/// NVIDIA 显卡清单。`nvidia-smi` 只存在于装了 NVIDIA 驱动的机器上，所以
+/// 「命令不存在」就等于「没有 N 卡」，可以直接报「未检测到」；但驱动刚装好或
+/// 电源状态异常时它可能卡住，那种情况按「探测失败」处理，不下「无卡」结论。
+async fn nvidia_gpus() -> Option<Vec<GpuInfo>> {
+    // Apple Silicon 是统一内存的集成 GPU，报「显存」只会误导，且本来就走 MPS
+    if cfg!(target_os = "macos") {
+        return Some(Vec::new());
+    }
+    let mut cmd = platform::quiet_tokio_command("nvidia-smi");
+    cmd.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
+    let output = match timeout(Duration::from_secs(4), cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(err)) if err.kind() == ErrorKind::NotFound => return Some(Vec::new()),
+        Ok(Err(_)) | Err(_) => return None,
+    };
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let gpus = text
+        .lines()
+        .filter_map(|line| {
+            let (name, mib) = line.split_once(',')?;
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some(GpuInfo {
+                name: name.to_string(),
+                total_mib: mib.trim().parse().unwrap_or(0),
+            })
+        })
+        .collect::<Vec<_>>();
+    Some(gpus)
+}
+
+/// 版本号里的本地段能直接判定：`2.11.0+cu121` 有 CUDA，`2.11.0+cpu` 没有。
+/// 没有本地段（PyPI 默认的 Windows 轮子）返回 None，交给 dll 探测。
+fn cuda_from_version(version: &str) -> Option<bool> {
+    let local = version.split_once('+').map(|(_, l)| l.to_ascii_lowercase())?;
+    Some(local.starts_with("cu"))
+}
+
+/// 已装的 PyTorch 是否带 CUDA 后端。沿用本模块「不启动 Python 进程」的约定，
+/// 只看安装痕迹：官方 CUDA 轮子的版本号带 `+cuXXX` 本地段，且把 cuDNN/CUPTI
+/// 的 dll 铺在 `torch/lib` 下；PyPI 默认的 Windows 轮子两者皆无。
+fn torch_has_cuda(venv: &Path) -> Option<bool> {
+    let version = dist_version(venv, "torch")?;
+    if let Some(cuda) = cuda_from_version(&version) {
+        return Some(cuda);
+    }
+    let has_cuda_dll = site_packages_dirs(venv).iter().any(|site| {
+        fs::read_dir(site.join("torch").join("lib"))
+            .map(|entries| {
+                entries.flatten().any(|e| {
+                    let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    name.starts_with("cudnn") || name.starts_with("cublas64") || name.starts_with("cupti")
+                })
+            })
+            .unwrap_or(false)
+    });
+    Some(has_cuda_dll)
+}
+
 #[tauri::command]
 pub async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, String> {
     let package = app.package_info();
@@ -139,7 +221,19 @@ pub async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<
     let venv = venv_roots(&state).into_iter().find(|p| p.join("pyvenv.cfg").exists());
     let python_version = venv.as_ref().and_then(|v| python_version_from_cfg(v));
     let torch_version = venv.as_ref().and_then(|v| dist_version(v, "torch"));
+    let torch_cuda = venv.as_ref().and_then(|v| torch_has_cuda(v));
     let ffmpeg_version = ffmpeg_version(&state.project_root).await;
+    let nvidia_gpus = nvidia_gpus().await;
+
+    // 与 configs/config.py 的 device_config() 同一条判定链：cuda → mps → cpu。
+    // nvidia-smi 没探成功时以 torch 的安装形态为准，别把 CUDA 机器误报成 CPU。
+    let accelerator = if cfg!(target_os = "macos") {
+        "mps"
+    } else if torch_cuda == Some(true) && !matches!(&nvidia_gpus, Some(list) if list.is_empty()) {
+        "cuda"
+    } else {
+        "cpu"
+    };
 
     let workspace_root = state.workspace_root.read().await.to_string_lossy().to_string();
 
@@ -155,6 +249,9 @@ pub async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<
         python_version,
         torch_version,
         ffmpeg_version,
+        nvidia_gpus,
+        torch_cuda,
+        accelerator: accelerator.to_string(),
         data_dir: state.data_dir.to_string_lossy().to_string(),
         workspace_root,
     })
@@ -167,5 +264,19 @@ fn os_to_target_os(os: &str) -> &str {
         "Windows" => "windows",
         "Linux" => "linux",
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cuda_from_version;
+
+    #[test]
+    fn pytorch_cuda_wheels_are_recognised() {
+        assert_eq!(cuda_from_version("2.11.0+cu121"), Some(true));
+        assert_eq!(cuda_from_version("2.5.1+CU124"), Some(true));
+        assert_eq!(cuda_from_version("2.11.0+cpu"), Some(false));
+        // PyPI 默认的 Windows 轮子没有本地段，需要落到 dll 探测
+        assert_eq!(cuda_from_version("2.11.0"), None);
     }
 }

@@ -13,6 +13,13 @@ const { Text } = Typography
 
 const DASH = '—'
 
+/** 后端 accelerator 字段 → 文案键。取值与 configs/config.py 的判定链一致。 */
+const ABOUT_ACCELERATORS: Record<string, string> = {
+  cuda: 'about.accel_cuda',
+  mps: 'about.accel_mps',
+  cpu: 'about.accel_cpu',
+}
+
 /** WebView 内核版本：报障时最常需要的信息，只存在于 UA 里 */
 function webviewVersion(): string {
   const ua = navigator.userAgent
@@ -22,6 +29,24 @@ function webviewVersion(): string {
   if (edge) return `WebView2 ${edge}`
   if (chrome) return `Chromium ${chrome}`
   return `WebKit ${safari ?? DASH}`
+}
+
+/**
+ * 显卡一行要说清三件不同的事：真有 N 卡、确实没有、以及没探测成。
+ * 把「探测失败」讲成「没有显卡」会误导报障。
+ */
+function gpuText(info: AppInfo | null, t: (key: string) => string): string {
+  if (!info) return DASH
+  if (info.accelerator === 'mps') return t('about.gpu_apple')
+  if (info.nvidia_gpus === null) return t('about.gpu_unknown')
+  if (!info.nvidia_gpus.length) return t('about.gpu_none')
+  return info.nvidia_gpus.map((g) => (g.total_mib ? `${g.name} ${Math.round(g.total_mib / 1024)}GB` : g.name)).join(' + ')
+}
+
+function acceleratorText(info: AppInfo | null, t: (key: string) => string): string {
+  if (!info) return DASH
+  const key = ABOUT_ACCELERATORS[info.accelerator]
+  return key ? t(key) : info.accelerator
 }
 
 /**
@@ -37,9 +62,11 @@ function buildDiagnostics(info: AppInfo | null, t: (key: string) => string): str
     `${t('about.field_bundle')}: ${info.identifier}`,
     `${t('about.field_os')}: ${info.os} (${info.arch})`,
     `${t('about.field_cores')}: ${info.cpu_cores}`,
+    `${t('about.field_gpu')}: ${gpuText(info, t)}`,
     `${t('about.field_webview')}: ${webviewVersion()}`,
     `${t('about.field_python')}: ${info.python_version ?? t('about.not_ready')}`,
     `${t('about.field_torch')}: ${info.torch_version ?? t('about.not_ready')}`,
+    `${t('about.field_accelerator')}: ${acceleratorText(info, t)}`,
     `${t('about.field_ffmpeg')}: ${info.ffmpeg_version ?? t('about.not_ready')}`,
     `${t('about.field_data_dir')}: ${info.data_dir}`,
     `${t('about.field_workspace')}: ${info.workspace_root}`,
@@ -159,15 +186,21 @@ export default function AboutDialog() {
           <Descriptions.Item label={t('about.field_os')}>{info?.os ?? DASH}</Descriptions.Item>
           <Descriptions.Item label={t('about.field_arch')}>{info?.arch ?? DASH}</Descriptions.Item>
           <Descriptions.Item label={t('about.field_cores')}>{info ? `${info.cpu_cores} ${t('about.cores_unit')}` : DASH}</Descriptions.Item>
+          <Descriptions.Item label={t('about.field_gpu')}>{gpuText(info, t)}</Descriptions.Item>
           <Descriptions.Item label={t('about.field_webview')}>{webviewVersion()}</Descriptions.Item>
         </Descriptions>
 
         <Descriptions size="small" column={2} title={t('about.section_runtime')}>
           <Descriptions.Item label={t('about.field_python')}>{info?.python_version ?? t('about.not_ready')}</Descriptions.Item>
           <Descriptions.Item label={t('about.field_torch')}>{info?.torch_version ?? t('about.not_ready')}</Descriptions.Item>
+          <Descriptions.Item label={t('about.field_accelerator')}>{acceleratorText(info, t)}</Descriptions.Item>
           <Descriptions.Item label={t('about.field_ffmpeg')}>{info?.ffmpeg_version ?? t('about.not_ready')}</Descriptions.Item>
           <Descriptions.Item label={t('about.field_license')}>{info?.license ?? DASH}</Descriptions.Item>
         </Descriptions>
+
+        {info && info.accelerator === 'cpu' && (info.nvidia_gpus?.length ?? 0) > 0 && info.torch_cuda === false && (
+          <Alert type="info" showIcon message={t('about.gpu_available_title')} description={t('about.gpu_available_desc', { gpu: gpuText(info, t) })} />
+        )}
 
         <Descriptions size="small" column={1} title={t('about.section_storage')} styles={{ label: { width: 104 } }}>
           {pathItem(t('about.field_data_dir'), info?.data_dir ?? '')}
