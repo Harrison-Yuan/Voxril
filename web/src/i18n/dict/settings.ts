@@ -100,6 +100,8 @@ export const settings = {
 
     // ── 关于对话框：版本与运行环境 ──
     'about.details': '版本信息',
+    'settings.reopen_onboarding': '重新查看新手引导',
+    'settings.onboarding_reopened': '新手引导已重新开启',
     'about.section_app': '应用',
     'about.section_system': '系统环境',
     'about.section_runtime': '运行时组件',
@@ -237,6 +239,8 @@ export const settings = {
 
     // ── About dialog: version & runtime info ──
     'about.details': 'Version Info',
+    'settings.reopen_onboarding': 'Reopen the getting-started guide',
+    'settings.onboarding_reopened': 'Getting-started guide enabled again',
     'about.section_app': 'Application',
     'about.section_system': 'System',
     'about.section_runtime': 'Runtime',

@@ -3,6 +3,7 @@ import { Layout } from 'antd'
 import { listen } from '@tauri-apps/api/event'
 import TitleBar from './TitleBar'
 import OnboardingBanner from './OnboardingBanner'
+import OnboardingWizard from './OnboardingWizard'
 import DataDirGuard from './DataDirGuard'
 import DataDirSetup from './DataDirSetup'
 import AboutDialog from './AboutDialog'
@@ -29,6 +30,8 @@ export default function AppLayout({ children }: Props) {
       <TitleBar />
       <DataDirSetup />
       <DataDirGuard />
+      {/* 向导只在数据目录落定后出现，与 DataDirSetup 互斥，不会两个弹层叠着问 */}
+      <OnboardingWizard />
       <AboutDialog />
 
       <Content

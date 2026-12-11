@@ -11,6 +11,7 @@ import {
   ExportOutlined,
   InfoCircleOutlined,
   SwapOutlined,
+  CompassOutlined,
 } from '@ant-design/icons'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
@@ -23,6 +24,7 @@ import { useAboutStore } from '@/store/aboutStore'
 import { envApi } from '@/api/env'
 import type { DataDirStatus } from '@/api/env'
 import { GUIDE_URLS, RELEASES_URL } from '@/lib/links'
+import { resetOnboarding } from '@/lib/onboarding'
 import { storageApi } from '@/api/storage'
 import type { StorageReport } from '@/api/storage'
 import { useI18n, type Lang } from '../../i18n'
@@ -620,6 +622,18 @@ export default function SettingsPage() {
               onClick={() => void updateApi.open(lang === 'zh' ? GUIDE_URLS.zh : GUIDE_URLS.en)}
             >
               {t('about.guide')}
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto', fontSize: 12 }}
+              icon={<CompassOutlined />}
+              onClick={() => {
+                resetOnboarding()
+                message.success(t('settings.onboarding_reopened'))
+              }}
+            >
+              {t('settings.reopen_onboarding')}
             </Button>
             <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 12 }} icon={<ExportOutlined />} onClick={() => void updateApi.open(RELEASES_URL)}>
               {t('about.releases')}
