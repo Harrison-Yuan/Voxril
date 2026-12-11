@@ -3,9 +3,9 @@
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
-    "dev": "cd src-tauri && cargo tauri dev",
-    "build": "cd src-tauri && cargo tauri build",
-    "tauri": "cd src-tauri && cargo tauri"
+    "dev": "web/node_modules/.bin/tauri dev",
+    "build": "web/node_modules/.bin/tauri build",
+    "tauri": "web/node_modules/.bin/tauri"
   },
   "packageManager": "pnpm@10.15.0"
 }
