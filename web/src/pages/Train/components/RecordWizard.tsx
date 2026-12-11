@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Divider, Input, Modal, Progress, Select, Space, Steps, Tag, Typography } from 'antd'
-import { AudioOutlined, CheckCircleOutlined, ReloadOutlined, SoundOutlined } from '@ant-design/icons'
+import {
+  AudioOutlined,
+  CheckCircleOutlined,
+  FolderOpenOutlined,
+  ReloadOutlined,
+  RightOutlined,
+  SoundOutlined,
+} from '@ant-design/icons'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useI18n } from '@/i18n'
 import { recordApi, type RecordingDevice, type RecordingLevel, type TakeStats } from '@/api/record'
+import { workspaceApi } from '@/api/workspace'
+import { TakePlayer } from '@/components/TakePlayer'
 import {
   buildTracks,
   formatDuration,
@@ -70,6 +79,8 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
   const recorded = useMemo(() => Object.values(takes), [takes])
   const totalMs = recorded.reduce((sum, take) => sum + take.durationMs, 0)
   const allTracksDone = tracks.length > 0 && tracks.every((_, i) => Boolean(takes[i]))
+  /** 当前段刚录完的回放对象；也是「上一段回看」的入口 */
+  const currentTake = takes[trackIndex]
 
   // 当前正在读第几句：用采集流的秒数去对逐句累计时长
   const cumulative = useMemo(() => {
@@ -143,7 +154,10 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
     const timer = window.setTimeout(() => {
       recordApi
         .list(voice.trim())
-        .then((files) => setExisting(files.length))
+        .then((res) => {
+          setExisting(res.files.length)
+          setDir((prev) => prev || res.dir)
+        })
         .catch(() => setExisting(0))
     }, 400)
     return () => window.clearTimeout(timer)
@@ -256,9 +270,29 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
         return
       }
       setTakes((prev) => ({ ...prev, [trackIndex]: stats }))
-      setTrackIndex((prev) => Math.min(prev + 1, tracks.length - 1))
+      // 停在原段上让用户先回放确认，确认满意再手动进下一段
     } catch (e) {
       setError(t('record.take_failed', { detail: String(e) }))
+    }
+  }
+
+  const isLastTrack = trackIndex >= tracks.length - 1
+
+  const nextTake = () => {
+    if (recording) return
+    if (isLastTrack) {
+      setStep(3)
+      return
+    }
+    setTrackIndex((prev) => Math.min(prev + 1, tracks.length - 1))
+  }
+
+  const revealDir = async () => {
+    if (!dir) return
+    try {
+      await workspaceApi.openInFinder(dir)
+    } catch (e) {
+      setError(String(e))
     }
   }
 
@@ -682,6 +716,39 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
               {t('record.skip')}
             </Button>
           </Space>
+
+          {currentTake && !recording && (
+            <div
+              style={{
+                borderRadius: 12,
+                border: '1px solid var(--color-border-default)',
+                background: 'var(--color-bg-elevated)',
+                padding: 12,
+              }}
+            >
+              <Space style={{ justifyContent: 'space-between', width: '100%' }}>
+                <Text strong>{t('record.review_title', { n: trackIndex + 1 })}</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {formatDuration(currentTake.durationMs)} · {toDbfs(currentTake.peak)} dBFS ·{' '}
+                  {(currentTake.clippingRatio * 100).toFixed(3)}%
+                </Text>
+              </Space>
+              <div style={{ marginTop: 8 }}>
+                <TakePlayer path={currentTake.path} />
+              </div>
+              <Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 6 }}>
+                {t('record.review_hint')}
+              </Text>
+              <Space wrap style={{ marginTop: 10 }}>
+                <Button type="primary" icon={<RightOutlined />} onClick={nextTake}>
+                  {isLastTrack ? t('record.check_now') : t('record.next_take')}
+                </Button>
+                <Button icon={<ReloadOutlined />} onClick={redoTrack}>
+                  {t('record.redo')}
+                </Button>
+              </Space>
+            </div>
+          )}
         </Space>
       )}
 
@@ -719,6 +786,70 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
               <div>{recorded[0]?.sampleRate ?? selectedDevice?.sampleRate ?? 0} Hz</div>
             </div>
           </div>
+
+          <div>
+            <Space style={{ justifyContent: 'space-between', width: '100%' }}>
+              <Text strong>{t('record.take_list')}</Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('record.take_list_hint')}
+              </Text>
+            </Space>
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {tracks.map((item, index) => {
+                const take = takes[index]
+                return (
+                  <div
+                    key={item.key}
+                    style={{
+                      borderRadius: 10,
+                      border: '1px solid var(--color-border-default)',
+                      background: 'var(--color-bg-elevated)',
+                      padding: '8px 12px',
+                    }}
+                  >
+                    <Space size={6} wrap>
+                      <Text strong style={{ fontSize: 13 }}>
+                        {t('record.take_index', { n: index + 1 })}
+                      </Text>
+                      <Text style={{ fontSize: 13 }}>{t(item.titleKey)}</Text>
+                      <Tag>{t('record.pass_label', { n: item.pass })}</Tag>
+                      {take ? (
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {formatDuration(take.durationMs)} · {toDbfs(take.peak)} dBFS ·{' '}
+                          {(take.clippingRatio * 100).toFixed(3)}%
+                        </Text>
+                      ) : (
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {t('record.take_missing')}
+                        </Text>
+                      )}
+                    </Space>
+                    {take && (
+                      <div style={{ marginTop: 6 }}>
+                        <TakePlayer path={take.path} hint={`${take.sampleRate} Hz`} />
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {dir && (
+            <div>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('record.take_dir')}
+              </Text>
+              <Space style={{ marginTop: 4 }} wrap>
+                <Text code copyable={{ text: dir, tooltips: [t('record.copy_path'), t('record.path_copied')] }} style={{ wordBreak: 'break-all' }}>
+                  {dir}
+                </Text>
+                <Button size="small" icon={<FolderOpenOutlined />} onClick={revealDir}>
+                  {t('record.reveal_dir')}
+                </Button>
+              </Space>
+            </div>
+          )}
 
           {verdicts.map((verdict) => (
             <Alert

@@ -33,7 +33,17 @@ export interface RecordingLevel {
 
 export interface RecordingFile {
   name: string
+  /** 绝对路径，试听时交给 convertFileSrc */
+  path: string
   bytes: number
+  /** 最后写入时间（毫秒），列表按它排序 */
+  modifiedAt: number
+}
+
+export interface RecordingsList {
+  /** 录音落盘目录（inputs/training/<voice>），由后端解析 */
+  dir: string
+  files: RecordingFile[]
 }
 
 export interface ImportMediaResult {
@@ -68,8 +78,8 @@ export const recordApi = {
     return invoke('delete_recording', { path })
   },
 
-  list(voice: string): Promise<RecordingFile[]> {
-    return invoke<RecordingFile[]>('list_recordings', { voice })
+  list(voice: string): Promise<RecordingsList> {
+    return invoke<RecordingsList>('list_recordings', { voice })
   },
 
   /** 拖进来的素材归置成训练集：文件夹直接引用，散文件收进 inputs/training/<voice> */

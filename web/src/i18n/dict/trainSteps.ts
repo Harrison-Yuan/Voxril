@@ -38,6 +38,7 @@ export const trainSteps = {
     'trainStep.exp_input_extra': '可下拉切换已有实验，也可以直接输入新名称',
     'trainStep.exp_placeholder': '选择已有实验或输入新名称',
     'trainStep.select_folder': '选择文件夹',
+    'trainStep.reveal_failed': '打开目录失败：{detail}',
     // ── PreprocessStep（步骤 2） ──
     'trainStep.start_preprocess': '开始数据预处理',
     'trainStep.rerun_preprocess': '重新执行数据预处理',
@@ -158,6 +159,7 @@ export const trainSteps = {
     'trainStep.exp_input_extra': 'Pick an existing experiment from the list, or type a new name',
     'trainStep.exp_placeholder': 'Select an experiment or type a new name',
     'trainStep.select_folder': 'Choose Folder',
+    'trainStep.reveal_failed': 'Could not open the folder: {detail}',
     // ── PreprocessStep (step 2) ──
     'trainStep.start_preprocess': 'Start Preprocessing',
     'trainStep.rerun_preprocess': 'Run Preprocessing Again',

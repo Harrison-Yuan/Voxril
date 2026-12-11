@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react'
 import { Alert, AutoComplete, Button, Card, Form, Input, Space, Tag, Typography, message } from 'antd'
 import { AudioOutlined, FolderOpenOutlined, CheckCircleOutlined, InboxOutlined } from '@ant-design/icons'
 import { onDropEvent, recordApi } from '@/api/record'
+import { workspaceApi } from '@/api/workspace'
 import type { ExperimentConfig } from '../hooks/useExperimentConfig'
 import { formatBytes } from '@/lib/formatBytes'
 import { useI18n } from '@/i18n'
@@ -136,6 +137,8 @@ export const RecordStep = ({
 }: RecordStepProps) => {
   const { t } = useI18n()
   const [takes, setTakes] = useState<{ count: number; bytes: number } | null>(null)
+  /** 录音落盘目录，由后端按工作区布局解析，不前端拼路径 */
+  const [recordingsDir, setRecordingsDir] = useState('')
   const [dropInside, setDropInside] = useState(false)
   const [dropCount, setDropCount] = useState(0)
   const [importedNonce, setImportedNonce] = useState(0)
@@ -213,21 +216,35 @@ export const RecordStep = ({
     let alive = true
     if (!voice) {
       setTakes(null)
+      setRecordingsDir('')
       return
     }
     recordApi
       .list(voice)
-      .then((files) => {
+      .then((res) => {
         if (!alive) return
-        setTakes({ count: files.length, bytes: files.reduce((sum, item) => sum + item.bytes, 0) })
+        setRecordingsDir(res.dir)
+        setTakes({ count: res.files.length, bytes: res.files.reduce((sum, item) => sum + item.bytes, 0) })
       })
       .catch(() => {
-        if (alive) setTakes(null)
+        if (alive) {
+          setTakes(null)
+          setRecordingsDir('')
+        }
       })
     return () => {
       alive = false
     }
   }, [voice, recordedNonce, importedNonce])
+
+  const revealRecordingsDir = async () => {
+    if (!recordingsDir) return
+    try {
+      await workspaceApi.openInFinder(recordingsDir)
+    } catch (error) {
+      message.error(t('trainStep.reveal_failed', { detail: String(error) }))
+    }
+  }
 
   return (
     <Card
@@ -282,6 +299,31 @@ export const RecordStep = ({
                   {t('record.title')}
                 </Button>
               </div>
+              {/* 录完要知道文件在哪，否则想回听或手动整理根本找不到 */}
+              {recordingsDir && (
+                <div style={{ marginTop: 10 }}>
+                  <Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+                    {t('record.take_dir')}
+                  </Text>
+                  <Text
+                    code
+                    copyable={{ text: recordingsDir, tooltips: [t('record.copy_path'), t('record.path_copied')] }}
+                    style={{ fontSize: 12, wordBreak: 'break-all' }}
+                  >
+                    {recordingsDir}
+                  </Text>
+                  <div style={{ marginTop: 6 }}>
+                    <Button size="small" icon={<FolderOpenOutlined />} onClick={revealRecordingsDir}>
+                      {t('record.reveal_dir')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {takes && takes.count > 0 && (
+                <Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
+                  {t('trainStep.record_take_count', { count: takes.count, size: formatBytes(takes.bytes) })}
+                </Text>
+              )}
             </div>
           </Space>
         </div>

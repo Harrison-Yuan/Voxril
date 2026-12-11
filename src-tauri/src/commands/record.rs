@@ -22,7 +22,19 @@ pub struct StartRecordingResponse {
 #[serde(rename_all = "camelCase")]
 pub struct RecordingFile {
     pub name: String,
+    /// 绝对路径：前端据此用 convertFileSrc 直接试听本段
+    pub path: String,
     pub bytes: u64,
+    /// 最后写入时间（毫秒），用于按录制顺序排列段落
+    pub modified_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListRecordingsResponse {
+    /// 录音落盘的绝对目录，由 WorkspaceLayout 解析，前端不自行拼路径
+    pub dir: String,
+    pub files: Vec<RecordingFile>,
 }
 
 #[tauri::command]
@@ -152,45 +164,63 @@ pub async fn delete_recording(state: State<'_, AppState>, path: String) -> Resul
     std::fs::remove_file(&target).map_err(|e| format!("删除录音失败：{}", e))
 }
 
-/// 列出某个声音已有的录音，用于向导里提示「本次会追加」。
+/// 列出某个声音已有的录音段落，供「逐段试听」与「显示录音位置」使用。
+/// 试录的 `test-*.wav` 只是 3 秒环境底噪，不算段落，必须排除在训练集之外。
 #[tauri::command]
 pub async fn list_recordings(
     state: State<'_, AppState>,
     voice: String,
-) -> Result<Vec<RecordingFile>, String> {
+) -> Result<ListRecordingsResponse, String> {
     let voice = voice.trim();
-    if !is_safe_component(voice) {
-        return Ok(Vec::new());
-    }
     let root = state.workspace_root.read().await.clone();
     let dir = WorkspaceLayout::new(&root).inputs_training_dir(voice);
+    let empty = ListRecordingsResponse {
+        dir: dir.to_string_lossy().to_string(),
+        files: Vec::new(),
+    };
+    if !is_safe_component(voice) {
+        return Ok(empty);
+    }
 
     let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
+            let name = match path.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n.to_string(),
+                None => continue,
+            };
             let is_wav = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(|e| e.eq_ignore_ascii_case("wav"))
                 .unwrap_or(false);
-            if !is_wav {
+            if !is_wav || name.starts_with("test-") {
                 continue;
             }
-            let (Some(name), Ok(meta)) = (
-                path.file_name().and_then(|n| n.to_str()).map(str::to_string),
-                entry.metadata(),
-            ) else {
+            let Ok(meta) = entry.metadata() else {
                 continue;
             };
+            let modified_at = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
             files.push(RecordingFile {
+                path: path.to_string_lossy().to_string(),
                 name,
                 bytes: meta.len(),
+                modified_at,
             });
         }
     }
-    files.sort_by(|a, b| b.name.cmp(&a.name));
-    Ok(files)
+    // 按写入先后排列，界面里的第 1 段就是用户最先念的那一段
+    files.sort_by_key(|f| (f.modified_at, f.name.clone()));
+    Ok(ListRecordingsResponse {
+        dir: dir.to_string_lossy().to_string(),
+        files,
+    })
 }
 
 /// 拖拽导入能识别的音频扩展名。
