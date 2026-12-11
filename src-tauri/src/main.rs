@@ -394,6 +394,7 @@ async fn main() {
             commands::file::reset_experiment,
             commands::file::purge_run,
             commands::file::remove_index_artifacts,
+            commands::file::remove_checkpoint_artifacts,
             commands::storage::get_storage_report,
             commands::storage::reclaim_all_runs,
             commands::outputs::list_outputs,

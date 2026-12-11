@@ -24,7 +24,7 @@ export const DEFAULT_CONFIG: ExperimentConfig = {
   gpus: '0',
   npProcess: 4,
   f0Method: 'rmvpe',
-  saveEpoch: 25,
+  saveEpoch: 10,
   totalEpoch: 200,
   batchSize: 1,
   ifSaveLatest: true,

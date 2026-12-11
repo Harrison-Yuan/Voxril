@@ -149,7 +149,7 @@ export const trainApi = {
     }
   },
 
-  async getArtifactMatches(dir: string, kind: 'index' | 'checkpoint'): Promise<string[]> {
+  async getArtifactMatches(dir: string, kind: 'index' | 'checkpoint' | 'checkpoint_d'): Promise<string[]> {
     try {
       const result = await invoke<{ files: string[] }>('list_artifacts', { dir, kind })
       return result.files
@@ -478,6 +478,19 @@ export const trainApi = {
     try {
       const result = await invoke<{ removed: number; freed_bytes: number }>(
         'remove_index_artifacts',
+        { expDir }
+      )
+      return { ok: true, message: '', removed: result.removed, freedBytes: result.freed_bytes }
+    } catch (error) {
+      return { ok: false, message: String(error), removed: 0, freedBytes: 0 }
+    }
+  },
+
+  /** 从头重训前清掉续训定点（G_/D_）与进度文件，否则脚本会自动 resume。 */
+  async removeCheckpointArtifacts(expDir: string): Promise<RemoveIndexResponse> {
+    try {
+      const result = await invoke<{ removed: number; freed_bytes: number }>(
+        'remove_checkpoint_artifacts',
         { expDir }
       )
       return { ok: true, message: '', removed: result.removed, freedBytes: result.freed_bytes }

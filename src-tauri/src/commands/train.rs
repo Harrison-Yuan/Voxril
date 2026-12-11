@@ -23,6 +23,10 @@ fn run_path_for(workspace_root: &Path, exp_dir: &str) -> std::path::PathBuf {
 // 设计依据：docs/ARTIFACT_LIFECYCLE_AND_WORKSPACE_LAYOUT.md §3、§4。
 // 磁盘上的 `<资产目录>/<voice>/runs/<run_id>.json` 是唯一真源，数据库 runs 表只是查询索引。
 
+/// 定点保存周期的上限。周期越长，停止后续训退回的轮次越多，因此即使
+/// 前端/导入配置给了更大的值也要收敛。
+const MAX_SAVE_EPOCH: i32 = 10;
+
 fn manifest_file(layout: &WorkspaceLayout, voice: &str, run_id: &str) -> PathBuf {
     layout
         .run_manifests_dir(voice)
@@ -160,7 +164,14 @@ fn read_config_epochs(work_dir: &Path) -> Option<i32> {
 fn final_train_epoch(work_dir: &Path) -> Option<i32> {
     let log = std::fs::read_to_string(work_dir.join("train.log")).ok()?;
     let segment = last_launch_segment(&log);
-    if !segment.contains("saving final ckpt") || !work_dir.join("model.pth").exists() {
+    if !work_dir.join("model.pth").exists() {
+        return None;
+    }
+    // 定点已达标、目标轮次没提高时脚本会直接收工，同样算"练到位了"
+    if let Some(epoch) = max_epoch_marker(segment, "[RESUME_NOOP] 已有定点 epoch=") {
+        return Some(epoch as i32);
+    }
+    if !segment.contains("saving final ckpt") {
         return None;
     }
     let epoch = segment.lines().rev().find_map(|line| {
@@ -172,6 +183,66 @@ fn final_train_epoch(work_dir: &Path) -> Option<i32> {
             .ok()
     });
     epoch.or_else(|| read_config_epochs(work_dir))
+}
+
+/// 从日志片段里取 `<marker> epoch=NN` 的最大值。
+fn max_epoch_marker(segment: &str, marker: &str) -> Option<u32> {
+    let mut best: Option<u32> = None;
+    for line in segment.lines() {
+        for (_, after) in line.match_indices(marker) {
+            let digits: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(v) = digits.parse::<u32>() {
+                best = Some(best.map_or(v, |b| b.max(v)));
+            }
+        }
+    }
+    best
+}
+
+/// 工作位里 G_*.pth 与 D_*.pth 是否成对存活。
+/// 只有一侧时 Python 侧无法安全续训，会被判定为新训练。
+pub(crate) fn has_resumable_checkpoint(work_dir: &Path) -> bool {
+    let glob = |prefix: &str| -> bool {
+        std::fs::read_dir(work_dir)
+            .map(|entries| {
+                entries.flatten().any(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    name.starts_with(prefix) && name.ends_with(".pth")
+                })
+            })
+            .unwrap_or(false)
+    };
+    glob("G_") && glob("D_")
+}
+
+/// 中断/崩溃后已保存到的轮次，用于把进度如实回填给界面。
+/// 优先 `train_state.json`（逐轮更新），退回到定点保存标记。
+fn saved_train_epoch(work_dir: &Path) -> Option<u32> {
+    if let Ok(content) = std::fs::read_to_string(work_dir.join("train_state.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(epoch) = v["epoch"].as_u64() {
+                return Some(epoch as u32);
+            }
+        }
+    }
+    let Ok(log) = std::fs::read_to_string(work_dir.join("train.log")) else {
+        return None;
+    };
+    let segment = last_launch_segment(&log);
+    max_epoch_marker(segment, "[GRACEFUL_STOP] epoch=")
+        .or_else(|| max_epoch_marker(segment, "[CHECKPOINT_SAVED] epoch="))
+}
+
+/// 续训起点轮次：仅当定点成对存在时才认为可以接着练。
+fn resume_epoch(work_dir: &Path) -> Option<u32> {
+    if has_resumable_checkpoint(work_dir) {
+        saved_train_epoch(work_dir)
+    } else {
+        None
+    }
 }
 
 /// torch 存档判据：1.6+ 写 zip（`PK\x03\x04`），更早写 pickle（`\x80\x02`~`\x80\x05`）。
@@ -718,7 +789,14 @@ async fn finalize_training(
             }
         }
         None => {
-            manifest.stages.train.status = StageStatus::Failed;
+            // 未完成也要把已保存的轮次留在清单里：中断/停止后界面要能如实
+            // 显示"练到第几轮、能不能接着练"，否则进度看起来像归零了。
+            let stage = &mut manifest.stages.train;
+            if let Some(epoch) = saved_train_epoch(work_dir) {
+                stage.epoch = Some(epoch);
+            }
+            stage.status = StageStatus::Failed;
+            stage.finished_at.get_or_insert(run_manifest::now_ts());
         }
     }
 
@@ -1280,6 +1358,12 @@ pub async fn train_model(
     let batch_size = resource_plan.batch_size;
     let cache_data = if resource_plan.cache_data_in_gpu { "1" } else { "0" };
 
+    // 保存周期太疏会让"停止后续训"退回几十个轮次之前，这里设一个硬下限。
+    let save_epoch = config.save_epoch.clamp(1, MAX_SAVE_EPOCH);
+    // 定点成对存活时脚本会自动续训；提前判定出来，既用于回填起点轮次，
+    // 也用于把"其实是从头练"如实告诉用户。
+    let resume_from = resume_epoch(&exp_path);
+
     let args = vec![
         "-e".to_string(),
         exp_path.to_string_lossy().to_string(),
@@ -1292,7 +1376,7 @@ pub async fn train_model(
         "-te".to_string(),
         config.total_epoch.to_string(),
         "-se".to_string(),
-        config.save_epoch.to_string(),
+        save_epoch.to_string(),
         "-pg".to_string(),
         pretrained_paths[0].to_string_lossy().to_string(),
         "-pd".to_string(),
@@ -1320,17 +1404,26 @@ pub async fn train_model(
             epochs: config.total_epoch.max(0) as u32,
             // 记录实际生效的值（来自资源自适应），而不是前端那个改不到的默认 1
             batch_size: batch_size.max(0) as u32,
-            save_epoch: config.save_epoch.max(0) as u32,
+            save_epoch: save_epoch.max(0) as u32,
             f0_method: Some(config.f0_method.clone()),
             np: Some(config.np_process.max(0) as u32),
         });
+        // 续训时保留起点轮次，界面才会在中途重进页面时仍显示"继续训练"；
+        // 从头练则归零，避免残留上一次的进度。
         manifest.stages.train = StageInfo {
             status: StageStatus::Running,
             started_at: Some(run_manifest::now_ts()),
+            epoch: resume_from,
             ..Default::default()
         };
         run_manifest::write_manifest(&path, &manifest)
             .map_err(|e| format!("写入批次清单失败：{}", e))?;
+    }
+
+    // 进度文件必须与定点共存亡：定点已被移走却留着旧的 train_state.json，
+    // 会让中断后的进度回填出一个根本不存在的轮次。
+    if resume_from.is_none() {
+        let _ = std::fs::remove_file(exp_path.join("train_state.json"));
     }
 
     let train_log_path = exp_path.join("train.log");
@@ -1414,9 +1507,35 @@ pub async fn train_model(
         }
     });
 
+    let resume_note = match resume_from {
+        Some(epoch) => format!("已从第 {} 轮续训（沿用工作位内的 G/D 定点）。", epoch),
+        None => {
+            if has_resumable_checkpoint(&exp_path) {
+                "检测到定点但读不到轮次，按已保存的权重续训。".to_string()
+            } else if std::fs::read_dir(&exp_path)
+                .map(|entries| {
+                    entries.flatten().any(|e| {
+                        let n = e.file_name().to_string_lossy().to_string();
+                        (n.starts_with("G_") || n.starts_with("D_")) && n.ends_with(".pth")
+                    })
+                })
+                .unwrap_or(false)
+            {
+                // G/D 只剩一侧：脚本会静默回到预训练底模，必须提前说清楚
+                "G/D 定点不完整，无法续训，将从预训练底模重新开始。".to_string()
+            } else {
+                "工作位尚无定点，将从预训练底模开始新训练。".to_string()
+            }
+        }
+    };
+
     Ok(TrainResponse {
         ok: true,
-        message: format!("训练已在后台启动。模型将保存至: {}", exp_path.display()),
+        message: format!(
+            "训练已在后台启动。{}模型将保存至: {}",
+            resume_note,
+            exp_path.display()
+        ),
     })
 }
 
@@ -1440,10 +1559,15 @@ pub async fn stop_training(
     state.tasks.release_kind(TaskKind::Train).await;
     *state.train_pid.lock().await = None;
 
-    let msg = if gracefully_exited {
-        "训练已优雅停止（Checkpoint 已安全保存）".to_string()
-    } else {
-        "训练已强制停止（SIGKILL）".to_string()
+    // 停止瞬间是否真有成对定点可续，取决于脚本收到 SIGTERM 后有没有补写成功。
+    // 这里按磁盘实况给结论，不再无条件宣称"Checkpoint 已安全保存"。
+    let msg = match (gracefully_exited, resume_epoch(&exp_path)) {
+        (true, Some(epoch)) => format!("训练已停止，已保存第 {} 轮定点，可直接继续训练。", epoch),
+        (true, None) if has_resumable_checkpoint(&exp_path) => {
+            "训练已停止，定点已保存，可继续训练。".to_string()
+        }
+        (true, None) => "训练已停止，但工作位没有可用定点，重新开始将从预训练底模训练。".to_string(),
+        (false, _) => "训练进程未响应停止请求，已强制结束。最后保存的定点仍可用于续训。".to_string(),
     };
 
     Ok(TrainResponse { ok: true, message: msg })
@@ -1763,6 +1887,14 @@ pub async fn get_train_status(
                     }
                 }
             }
+        }
+    }
+
+    // 定点/进度文件反映的轮次：日志被轮转或训练在第一轮内中断时，
+    // 上面两条路都读不到进度，这里补上，界面才不至于显示 0。
+    if let Some(saved) = saved_train_epoch(&exp_path) {
+        if saved as i32 > current_epoch {
+            current_epoch = saved as i32;
         }
     }
 

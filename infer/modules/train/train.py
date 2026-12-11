@@ -2,7 +2,9 @@
 # Derived from RVC-Project/Retrieval-based-Voice-Conversion-WebUI
 # Copyright (c) 2023 liujing04, 源文雨, Ftps
 
+import json
 import os
+import signal
 import sys
 import logging
 import warnings
@@ -88,6 +90,129 @@ from infer.lib.train.mel_processing import mel_spectrogram_torch, spec_to_mel_to
 from infer.lib.train.process_ckpt import savee
 
 global_step = 0
+
+# ── 优雅停止 / 续训状态 ────────────────────────────────────────────────
+# 宿主（train.rs::stop_training）用 SIGTERM 杀训练进程，而 SIGTERM 默认直接终止
+# 进程、不会补写定点。结果是停止点会退回到上一个 save_every_epoch，白跑若干轮，
+# 严重时（首个保存周期之前）定点根本不存在，重开就是从头训练。
+# 这里保存住 run() 里的对象引用，让信号处理器能就地补写一次定点。
+_stop_state = {"armed": False, "ctx": None}
+
+
+def _report(message, logger=None):
+    """把关键标记同时写到 stdout（宿主会收进 train.log）和 train.log。
+
+    信号处理器里不能依赖 logging 的文件 handler，因此 print 是主通道。
+    """
+    print(message, flush=True)
+    if logger is not None:
+        try:
+            logger.info(message)
+        except Exception:
+            pass
+
+
+def _write_train_state(epoch, status):
+    """落盘当前进度，供进程被杀/崩溃后宿主回填训练轮次。"""
+    try:
+        with open(
+            os.path.join(hps.model_dir, "train_state.json"), "w", encoding="utf-8"
+        ) as f:
+            json.dump(
+                {
+                    "epoch": int(epoch),
+                    "global_step": int(global_step),
+                    "total_epoch": int(hps.total_epoch),
+                    "save_every_epoch": int(hps.save_every_epoch),
+                    "status": status,
+                }
+            , f)
+    except OSError:
+        # 进度文件只是给宿主看的旁证，写失败不该打断训练
+        pass
+
+
+def _checkpoint_tag():
+    """if_latest=1 时定点名固定（原地覆盖），否则按 global_step 滚动。"""
+    return "2333333" if int(hps.if_latest) == 1 else str(global_step)
+
+
+def _save_training_checkpoints(net_g, net_d, optim_g, optim_d, epoch, logger=None):
+    """写出 G/D 定点（含 optimizer 状态）与进度文件。
+
+    续训要求 G/D 成对存在，任一侧写失败都视为本次保存失败并如实上报，
+    避免留下"看起来有定点、实际不可续"的半成品。
+    """
+    tag = _checkpoint_tag()
+    path_g = os.path.join(hps.model_dir, "G_%s.pth" % tag)
+    path_d = os.path.join(hps.model_dir, "D_%s.pth" % tag)
+    try:
+        utils.save_checkpoint(
+            net_g, optim_g, hps.train.learning_rate, epoch, path_g
+        )
+        utils.save_checkpoint(
+            net_d, optim_d, hps.train.learning_rate, epoch, path_d
+        )
+    except Exception as exc:
+        _report(
+            "[CHECKPOINT_SAVE_FAILED] epoch=%s err=%s: %s"
+            % (epoch, exc.__class__.__name__, exc),
+            logger,
+        )
+        return False
+    if tag != "2333333":
+        utils.clean_old_checkpoints(hps.model_dir, "G_*.pth")
+        utils.clean_old_checkpoints(hps.model_dir, "D_*.pth")
+    _write_train_state(epoch, "saved")
+    _report("[CHECKPOINT_SAVED] epoch=%s step=%s" % (epoch, global_step), logger)
+    return True
+
+
+def _handle_stop_signal(signum, frame):
+    """收到 SIGTERM/SIGINT：先补写定点，再退出，让"停止"不丢进度。
+
+    重复信号不再尝试保存，直接退出，避免宿主轮询超时后强杀时卡在写盘上。
+    """
+    name = signal.Signals(signum).name if hasattr(signal, "Signals") else str(signum)
+    ctx = _stop_state["ctx"]
+    if not _stop_state["armed"]:
+        _stop_state["armed"] = True
+        if ctx is not None:
+            _report("[STOP_REQUESTED] signal=%s epoch=%s" % (name, ctx["epoch"]), ctx["logger"])
+            if _save_training_checkpoints(
+                ctx["net_g"], ctx["net_d"], ctx["optim_g"], ctx["optim_d"], ctx["epoch"], ctx["logger"]
+            ):
+                _report("[GRACEFUL_STOP] epoch=%s step=%s" % (ctx["epoch"], global_step), ctx["logger"])
+    os._exit(0)
+
+
+def _pair_checkpoint_path(dir_path, pattern):
+    """取最新定点路径；不存在时返回 None（latest_checkpoint_path 会 IndexError）。"""
+    import glob as _glob
+
+    f_list = _glob.glob(os.path.join(dir_path, pattern))
+    if not f_list:
+        return None
+    f_list.sort(key=lambda f: int("".join(filter(str.isdigit, os.path.basename(f)))))
+    return f_list[-1]
+
+
+def _load_pretrain_pair(net_g, net_d, logger):
+    """加载预训练底模，作为无法续训时的起点。"""
+    if hps.pretrainG != "":
+        if not os.path.exists(hps.pretrainG):
+            raise FileNotFoundError(f"预训练 Generator 不存在: {hps.pretrainG}")
+        state_g = _load_pretrain_state(hps.pretrainG)
+        net_g_module = net_g.module if hasattr(net_g, "module") else net_g
+        net_g_module.load_state_dict(state_g, strict=False)
+        logger.info("loaded pretrained %s", hps.pretrainG)
+    if hps.pretrainD != "":
+        if not os.path.exists(hps.pretrainD):
+            raise FileNotFoundError(f"预训练 Discriminator 不存在: {hps.pretrainD}")
+        state_d = _load_pretrain_state(hps.pretrainD)
+        net_d_module = net_d.module if hasattr(net_d, "module") else net_d
+        net_d_module.load_state_dict(state_d)
+        logger.info("loaded pretrained %s", hps.pretrainD)
 
 
 class EpochRecorder:
@@ -297,39 +422,85 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
         net_g = DDP(net_g)
         net_d = DDP(net_d)
 
-    try:  # 如果能加载自动resume
-        _, _, _, epoch_str = utils.load_checkpoint(
-            utils.latest_checkpoint_path(hps.model_dir, "D_*.pth"), net_d, optim_d
-        )  # D多半加载没事
-        if rank == 0:
-            logger.info("loaded D")
-        # _, _, _, epoch_str = utils.load_checkpoint(utils.latest_checkpoint_path(hps.model_dir, "G_*.pth"), net_g, optim_g,load_opt=0)
-        _, _, _, epoch_str = utils.load_checkpoint(
-            utils.latest_checkpoint_path(hps.model_dir, "G_*.pth"), net_g, optim_g
+    # 续训判定必须显式：原先的裸 except 会把"G/D 缺一侧""存档键名不符"
+    # "反序列化失败"等所有情况一律吞成"首次训练"，静默从预训练底模重来。
+    epoch_str = 1
+    global_step = 0
+    ckpt_g = _pair_checkpoint_path(hps.model_dir, "G_*.pth")
+    ckpt_d = _pair_checkpoint_path(hps.model_dir, "D_*.pth")
+    resumed = False
+    # 只有 rank 0 持有写进 train.log 的 logger，其余 rank 走 stdout 以免 None 调用
+    rlog = logger if rank == 0 else None
+
+    if ckpt_g is None and ckpt_d is None:
+        _report("[RESUME_NONE] 工作位无定点文件，按新训练启动", rlog)
+        _load_pretrain_pair(net_g, net_d, rlog or logging.getLogger(__name__))
+    elif ckpt_g is None or ckpt_d is None:
+        missing = "G_*.pth" if ckpt_g is None else "D_*.pth"
+        _report(
+            "[RESUME_FAILED] 定点不完整，缺少 %s；按新训练从预训练底模开始，已有进度无法续用" % missing,
+            rlog,
         )
-        global_step = (epoch_str - 1) * len(train_loader)
-        # epoch_str = 1
-        # global_step = 0
-    except:  # 如果首次不能加载，加载pretrain
-        # traceback.print_exc()
-        epoch_str = 1
-        global_step = 0
-        if hps.pretrainG != "":
-            if not os.path.exists(hps.pretrainG):
-                raise FileNotFoundError(f"预训练 Generator 不存在: {hps.pretrainG}")
-            state_g = _load_pretrain_state(hps.pretrainG)
-            net_g_module = net_g.module if hasattr(net_g, "module") else net_g
-            net_g_module.load_state_dict(state_g, strict=False)
-            if rank == 0:
-                logger.info("loaded pretrained %s", hps.pretrainG)
-        if hps.pretrainD != "":
-            if not os.path.exists(hps.pretrainD):
-                raise FileNotFoundError(f"预训练 Discriminator 不存在: {hps.pretrainD}")
-            state_d = _load_pretrain_state(hps.pretrainD)
-            net_d_module = net_d.module if hasattr(net_d, "module") else net_d
-            net_d_module.load_state_dict(state_d)
-            if rank == 0:
-                logger.info("loaded pretrained %s", hps.pretrainD)
+        _load_pretrain_pair(net_g, net_d, rlog or logging.getLogger(__name__))
+    else:
+        try:
+            _, _, _, epoch_d = utils.load_checkpoint(ckpt_d, net_d, optim_d)
+            _, _, _, epoch_str = utils.load_checkpoint(ckpt_g, net_g, optim_g)
+            epoch_str = int(epoch_str)
+            epoch_d = int(epoch_d)
+            global_step = (epoch_str - 1) * len(train_loader)
+            resumed = True
+            _report(
+                "[RESUME_OK] epoch=%s step=%s from=%s" % (epoch_str, global_step, ckpt_g),
+                rlog,
+            )
+            if epoch_d != epoch_str:
+                _report(
+                    "[RESUME_MISMATCH] G epoch=%s 与 D epoch=%s 不一致，按 G 的轮次继续"
+                    % (epoch_str, epoch_d),
+                    rlog,
+                )
+        except Exception as exc:
+            epoch_str = 1
+            global_step = 0
+            _report(
+                "[RESUME_FAILED] 定点加载失败（%s: %s）；按新训练从预训练底模开始"
+                % (exc.__class__.__name__, exc),
+                rlog,
+            )
+            _load_pretrain_pair(net_g, net_d, rlog or logging.getLogger(__name__))
+
+    if resumed and epoch_str > hps.total_epoch:
+        # 目标轮次不比已有定点高，训练循环会一轮都不跑；直接判定"已是最新"，
+        # 别让宿主把它当成异常退出。
+        _report(
+            "[RESUME_NOOP] 已有定点 epoch=%s 不低于目标 total_epoch=%s，无需续训"
+            % (epoch_str, hps.total_epoch),
+            rlog,
+        )
+        if rank == 0:
+            _write_train_state(epoch_str, "up_to_date")
+        return
+
+    if rank == 0:
+        # 把保存所需引用交给信号处理器，让 stop_training 的 SIGTERM 变成"先落盘再退"
+        _stop_state["ctx"] = {
+            "net_g": net_g,
+            "net_d": net_d,
+            "optim_g": optim_g,
+            "optim_d": optim_d,
+            "epoch": epoch_str,
+            "hps": hps,
+            "logger": logger,
+        }
+        for _sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(_sig, _handle_stop_signal)
+            except (ValueError, OSError, RuntimeError):
+                # 非主线程或平台不支持时放弃挂钩，停止行为退化为原有强杀
+                pass
+        # train_state.epoch 表示"已跑完的轮数"，续训起点因此比 epoch_str 少一
+        _write_train_state(epoch_str - 1 if resumed else 0, "running")
 
     scheduler_g = torch.optim.lr_scheduler.ExponentialLR(
         optim_g, gamma=hps.train.lr_decay, last_epoch=epoch_str - 2
@@ -342,6 +513,9 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
 
     cache = []
     for epoch in range(epoch_str, hps.total_epoch + 1):
+        if rank == 0 and _stop_state["ctx"] is not None:
+            # 信号处理器要按"正在跑的这一轮"落盘，否则会退回上一轮
+            _stop_state["ctx"]["epoch"] = epoch
         if rank == 0:
             train_and_evaluate(
                 rank,
@@ -663,39 +837,8 @@ def train_and_evaluate(
     # /Run steps
 
     if epoch % hps.save_every_epoch == 0 and rank == 0:
-        if hps.if_latest == 0:
-            utils.save_checkpoint(
-                net_g,
-                optim_g,
-                hps.train.learning_rate,
-                epoch,
-                os.path.join(hps.model_dir, "G_{}.pth".format(global_step)),
-            )
-            utils.save_checkpoint(
-                net_d,
-                optim_d,
-                hps.train.learning_rate,
-                epoch,
-                os.path.join(hps.model_dir, "D_{}.pth".format(global_step)),
-            )
-            utils.clean_old_checkpoints(hps.model_dir, "G_*.pth")
-            utils.clean_old_checkpoints(hps.model_dir, "D_*.pth")
-        else:
-            utils.save_checkpoint(
-                net_g,
-                optim_g,
-                hps.train.learning_rate,
-                epoch,
-                os.path.join(hps.model_dir, "G_{}.pth".format(2333333)),
-            )
-            utils.save_checkpoint(
-                net_d,
-                optim_d,
-                hps.train.learning_rate,
-                epoch,
-                os.path.join(hps.model_dir, "D_{}.pth".format(2333333)),
-            )
-        if rank == 0 and hps.save_every_weights == "1":
+        _save_training_checkpoints(net_g, net_d, optim_g, optim_d, epoch, logger)
+        if hps.save_every_weights == "1":
             if hasattr(net_g, "module"):
                 ckpt = net_g.module.state_dict()
             else:
@@ -718,11 +861,11 @@ def train_and_evaluate(
             )
         if str(device) == "mps":
             torch.mps.empty_cache()
-        # 记录 checkpoint 已安全写入磁盘，供"停止训练"优雅退出逻辑使用
-        logger.info(f"[CHECKPOINT_SAVED] epoch={epoch} step={global_step}")
 
     if rank == 0:
         logger.info("====> Epoch: {} {}".format(epoch, epoch_recorder.record()))
+        # 逐轮回写进度：定点可能几十轮才落一次，但界面要能如实显示停在哪一轮
+        _write_train_state(epoch, "running")
     if epoch >= hps.total_epoch and rank == 0:
         logger.info("Training is done. The program is closed.")
 
@@ -740,6 +883,7 @@ def train_and_evaluate(
         )
         utils.clean_old_checkpoints(hps.model_dir, "G_*.pth")
         utils.clean_old_checkpoints(hps.model_dir, "D_*.pth")
+        _write_train_state(epoch, "done")
         sleep(1)
         os._exit(2333333)
 

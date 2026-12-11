@@ -128,6 +128,9 @@ export default function TrainV2Page() {
     const audio = stageStatusToWorkflow(manifest.stages.feature.status)
     const train = stageStatusToWorkflow(manifest.stages.train.status)
     const index = stageStatusToWorkflow(manifest.stages.index.status)
+    const trainEpoch =
+      // stale 表示数据集/管线已变，旧定点不能再续，进度按 0 处理
+      train === 'stale' || train === 'reclaimed' ? 0 : manifest.stages.train.epoch ?? 0
     trainStore.setWorkflowStatus(experimentKey, {
       preprocess,
       f0,
@@ -135,7 +138,7 @@ export default function TrainV2Page() {
       features: combineFeatures(f0, audio),
       train,
       index,
-      trainEpoch: train === 'done' ? (manifest.stages.train.epoch ?? 0) : 0,
+      trainEpoch,
       totalEpoch: manifest.params?.epochs ?? config.totalEpoch,
     })
     trainStore.setRunning(experimentKey, [preprocess, f0, audio, train, index].includes('running'))
@@ -241,6 +244,16 @@ export default function TrainV2Page() {
         await checkTrainStatus(false, true)
       } else if (manifest.stages.train.status === 'running') {
         await checkTrainStatus()
+      } else if (manifest.stages.train.status === 'failed' && !manifest.stages.train.epoch) {
+        // 进程被杀时收尾没跑成，清单里没有轮次；从定点/进度文件补读，
+        // 否则中断的进度在界面上彻底消失，续训也无从判断
+        const status = await trainApi.getTrainStatus(workExpDir)
+        if (!cancelled && status.currentEpoch > 0) {
+          trainStore.setWorkflowStatus(experimentKey, {
+            trainEpoch: status.currentEpoch,
+            totalEpoch: status.totalEpoch || config.totalEpoch,
+          })
+        }
       }
     }
 
@@ -802,15 +815,26 @@ export default function TrainV2Page() {
       return
     }
 
-    const hasCheckpoints = await trainApi.getArtifactMatches(expPath, 'checkpoint')
-    const isComplete = workflowStatus.trainEpoch >= config.totalEpoch && hasCheckpoints.length > 0
-    const isContinue = hasCheckpoints.length > 0 && workflowStatus.trainEpoch > 0 && workflowStatus.trainEpoch < config.totalEpoch
+    const [gMatches, dMatches] = await Promise.all([
+      trainApi.getArtifactMatches(expPath, 'checkpoint'),
+      trainApi.getArtifactMatches(expPath, 'checkpoint_d'),
+    ])
+    // 续训的硬前提：G/D 定点成对存活，缺一侧时脚本会静默回到预训练底模
+    const canResume = gMatches.length > 0 && dMatches.length > 0
+    const isComplete = canResume && workflowStatus.trainEpoch >= config.totalEpoch
+    const isContinue = canResume && workflowStatus.trainEpoch > 0 && workflowStatus.trainEpoch < config.totalEpoch
 
     if (isComplete) {
-      // 重新训练只清掉旧索引；预处理产物是本次训练的输入，绝不能删
-      const cleaned = await trainApi.removeIndexArtifacts(workExpDir)
-      if (!cleaned.ok) {
-        message.error({ content: t('train.clean_index_failed', { detail: cleaned.message }), duration: 8 })
+      // 「重新训练」要真正从头来：只清索引的话脚本会自动 resume，
+      // 而目标轮次没提高时实际一轮都不跑，看起来就像点了没反应。
+      // 预处理产物是本次训练的输入，绝不能删。
+      const [cleanedIndex, cleanedCkpt] = await Promise.all([
+        trainApi.removeIndexArtifacts(workExpDir),
+        trainApi.removeCheckpointArtifacts(workExpDir),
+      ])
+      if (!cleanedIndex.ok || !cleanedCkpt.ok) {
+        const detail = !cleanedIndex.ok ? cleanedIndex.message : cleanedCkpt.message
+        message.error({ content: t('train.clean_index_failed', { detail }), duration: 8 })
         return
       }
       trainStore.clearExperiment(experimentKey)
@@ -934,8 +958,10 @@ export default function TrainV2Page() {
       if (result.ok) {
         message.success(t('train.train_stopped'))
         closeAllStreams()
-        persistWorkflow({ train: 'error' })
-        updateStep(1, { status: 'error', log: t('train.train_stopped_by_user') })
+        // 停止后要把已保存的轮次留在状态里，界面才会切到「继续训练」
+        const savedEpoch = trainProgress.currentEpoch || workflowStatus.trainEpoch
+        persistWorkflow({ train: 'error', trainEpoch: savedEpoch })
+        updateStep(1, { status: 'error', log: result.message || t('train.train_stopped_by_user') })
         trainStore.setRunning(experimentKey, false)
         const recordId = trainStore.getCurrentRecordId(experimentKey)
         if (recordId) {

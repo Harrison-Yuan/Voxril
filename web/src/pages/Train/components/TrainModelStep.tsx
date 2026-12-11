@@ -9,6 +9,9 @@ import { useI18n } from '@/i18n'
 
 const { Text } = Typography
 
+/** 后端对保存周期有同样的上限（train.rs::MAX_SAVE_EPOCH），界面保持一格不差 */
+const SAVE_EPOCH_MAX = 10
+
 interface TrainModelStepProps {
   config: ExperimentConfig
   trainStatus: WorkflowStage
@@ -173,7 +176,7 @@ export const TrainModelStep = ({
             <div style={{ marginBottom: 8 }}>
               <Text>{t('trainStep.save_every_value', { n: config.saveEpoch })}</Text>
             </div>
-            <Slider value={config.saveEpoch} onChange={(value) => onConfigChange({ saveEpoch: value })} min={5} max={100} step={5} disabled={running} />
+            <Slider value={config.saveEpoch} onChange={(value) => onConfigChange({ saveEpoch: value })} min={1} max={SAVE_EPOCH_MAX} step={1} disabled={running} />
           </div>
         </Col>
       </Row>

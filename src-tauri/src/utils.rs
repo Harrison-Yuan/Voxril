@@ -47,6 +47,9 @@ fn matches_pattern(name: &str, pattern: &str) -> bool {
         name.starts_with("added_") && name.ends_with(".index")
     } else if pattern == "checkpoint" {
         regex::Regex::new(r"^G_\d+\.pth$").unwrap().is_match(name)
+    } else if pattern == "checkpoint_d" {
+        // 续训要求 G/D 成对，界面需要单独确认判别器定点还在
+        regex::Regex::new(r"^D_\d+\.pth$").unwrap().is_match(name)
     } else {
         false
     }

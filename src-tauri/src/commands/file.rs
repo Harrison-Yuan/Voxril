@@ -279,6 +279,13 @@ pub async fn reclaim_run(
         if gone("2a_f0") && gone("2b-f0nsf") {
             batch.manifest.stages.f0.status = StageStatus::Reclaimed;
         }
+        // 定点被一并收走就没法续训了，进度必须同步清零，否则界面还会提示"可继续"。
+        // 已完成的批次不动状态：成品权重另有归档，不依赖工作位里的 G_/D_。
+        if !crate::commands::train::has_resumable_checkpoint(&batch.work_dir)
+            && batch.manifest.stages.train.status != StageStatus::Done
+        {
+            batch.manifest.stages.train.epoch = None;
+        }
     }
 
     let now = run_manifest::now_ts();
@@ -401,6 +408,47 @@ pub async fn remove_index_artifacts(
             }
         }
     }
+    Ok(RemoveArtifactsResponse {
+        removed,
+        freed_bytes: freed,
+    })
+}
+
+/// 清掉续训用的定点与进度文件：真正"从头重训"必须先带走 G_/D_，
+/// 否则脚本会自动 resume，名义上的重训实际只跑一两轮。
+#[tauri::command]
+pub async fn remove_checkpoint_artifacts(
+    exp_dir: String,
+    state: State<'_, AppState>,
+) -> Result<RemoveArtifactsResponse, String> {
+    ensure_idle(&state).await?;
+    let mut batch = load_batch(&state, &exp_dir).await?;
+
+    let mut removed = 0u32;
+    let mut freed = 0u64;
+    if let Ok(entries) = std::fs::read_dir(&batch.work_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_ckpt = ((name.starts_with("G_") || name.starts_with("D_"))
+                && name.ends_with(".pth"))
+                || name == "train_state.json";
+            if !is_ckpt {
+                continue;
+            }
+            freed += cleanup::move_to_trash(&batch.layout, &batch.target.run_id, &entry.path());
+            if !entry.path().exists() {
+                removed += 1;
+            }
+        }
+    }
+
+    // 定点没了就没法续训，清单里的进度要同步清零
+    batch.manifest.stages.train.epoch = None;
+    batch.manifest.stages.train.status = StageStatus::Pending;
+    batch.manifest.stages.train.finished_at = None;
+    run_manifest::write_manifest(&batch.manifest_path, &batch.manifest)
+        .map_err(|e| format!("写入批次清单失败：{}", e))?;
+
     Ok(RemoveArtifactsResponse {
         removed,
         freed_bytes: freed,
