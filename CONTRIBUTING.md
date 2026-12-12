@@ -34,14 +34,14 @@ pip install -r requirements.txt
 pnpm install
 cargo install tauri-cli --version "^2"   # 已经装了可跳过
 
-pnpm dev    # Vite(1420) + Tauri 窗口
+pnpm dev    # Vite(1430) + Tauri 窗口
 ```
 
 ### 三种开发模式
 
 | 你要改什么 | 怎么跑 | 说明 |
 |---|---|---|
-| 只改前端界面 | `pnpm -C web dev` | 浏览器打开 `http://localhost:1420`，界面可以正常渲染；需要 Tauri 命令的页面（模型列表、转换等）会没有数据，属于正常现象 |
+| 只改前端界面 | `pnpm -C web dev` | 浏览器打开 `http://localhost:1430`，界面可以正常渲染；需要 Tauri 命令的页面（模型列表、转换等）会没有数据，属于正常现象 |
 | 完整应用 | `pnpm dev` | 需要 `.venv` 与基础模型；首次启动会下载约 1 GB 模型 |
 | 只改 Python 侧 | 在 `.venv` 中直接运行 `infer/`、`tools/` 下的脚本 | 适合调试分离、特征提取、训练 |
 

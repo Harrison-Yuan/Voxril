@@ -10,7 +10,10 @@ export default defineConfig({
     },
   },
   server: {
-    port: 1420,
+    port: 1430,
+    // 端口被占时直接报错，不要静默自增：tauri.conf.json 的 devUrl 是写死的，
+    // 一旦 Vite 漂到别的端口，Tauri 窗口就连到空端口上白屏
+    strictPort: true,
   },
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_'],

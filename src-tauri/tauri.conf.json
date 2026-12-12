@@ -4,7 +4,7 @@
   "identifier": "com.voxril.app",
   "build": {
     "beforeDevCommand": "npm --prefix web run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://localhost:1430",
     "beforeBuildCommand": "npm --prefix web run build && bash tools/fetch_python_runtime.sh && python3 tools/verify_build_deps.py --quick",
     "frontendDist": "../web/dist"
   },

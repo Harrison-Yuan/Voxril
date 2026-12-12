@@ -390,7 +390,7 @@ pnpm install
 # Tauri CLI
 cargo install tauri-cli --version "^2"   # or: npm install -g @tauri-apps/cli@^2
 
-pnpm dev    # Vite on :1420 + the Tauri window
+pnpm dev    # Vite on :1430 + the Tauri window
 pnpm build  # bumps the patch version, then builds the .dmg
 ```
 

@@ -388,7 +388,7 @@ pnpm install
 # Tauri CLI
 cargo install tauri-cli --version "^2"   # 或：npm install -g @tauri-apps/cli@^2
 
-pnpm dev    # 启动 Vite (1420) + Tauri 窗口
+pnpm dev    # 启动 Vite (1430) + Tauri 窗口
 pnpm build  # 先递增补丁版本号，再打包 .dmg
 ```
 
