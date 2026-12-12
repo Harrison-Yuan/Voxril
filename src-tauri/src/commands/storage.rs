@@ -138,13 +138,13 @@ fn build_report(root: &Path) -> StorageReport {
             key: "r1".to_string(),
             label: "可立即回收".to_string(),
             bytes: r1 + stale_stft,
-            note: "1_16k_wavs、eval、TensorBoard 事件与孤立 STFT 缓存，删除没有代价".to_string(),
+            note: "训练中间缓存（重采样音频、评估输出、训练曲线、失效的频谱缓存），删掉随时可以重算".to_string(),
         },
         StorageZone {
             key: "r1p".to_string(),
             label: "回收后不能继续训练".to_string(),
             bytes: r1p,
-            note: "G_/D_ 权重必须成对保留；回收后该批次只能用于转换".to_string(),
+            note: "训练权重必须成对保留；回收后这个批次只能用来转换，不能再续训".to_string(),
         },
         StorageZone {
             key: "r2".to_string(),

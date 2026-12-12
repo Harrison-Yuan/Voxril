@@ -1,8 +1,9 @@
-import { Card, Form, Select, Slider, Button, Space, Typography, Row, Col, Alert, Tag } from 'antd'
+import { Card, Form, Select, Slider, Button, Space, Typography, Row, Col, Alert } from 'antd'
 import { DatabaseOutlined } from '@ant-design/icons'
 import type { WorkflowStage } from '@/store/trainStore'
 import type { ExperimentConfig } from '../hooks/useExperimentConfig'
 import type { RunUsage } from '../services/trainApi'
+import { StageStatusTag } from './StageStatusTag'
 import { formatBytes } from '@/lib/formatBytes'
 import { useI18n } from '@/i18n'
 
@@ -18,34 +19,18 @@ interface PreprocessStepProps {
   onRun: () => void
 }
 
-/** 阶段状态 → 文案键，渲染时再经 t() 取词，切换语言才会刷新 */
-const statusTextKeyMap: Record<WorkflowStage, string> = {
-  pending: 'common.pending',
-  running: 'common.running',
-  done: 'common.done',
-  error: 'common.failed',
-  stale: 'trainStep.status_stale',
-  reclaimed: 'trainStep.status_reclaimed',
-}
-
-const statusColorMap: Record<WorkflowStage, string> = {
-  pending: 'default',
-  running: 'processing',
-  done: 'success',
-  error: 'error',
-  stale: 'warning',
-  reclaimed: 'default',
-}
-
 export const PreprocessStep = ({ config, status, running, canRun, usage, onConfigChange, onRun }: PreprocessStepProps) => {
   const { t } = useI18n()
   const ready = Boolean(config.trainsetDir)
+  // 后端会把并行进程数压到逻辑核心数的一半（train.rs::preprocess_dataset），界面提前对齐，
+  // 否则用户设成 8 却只跑 4，完全不知道发生了什么
+  const npCap = Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2))
   return (
     <Card
       title={
         <Space>
           <Text>{t('trainStep.step_title', { n: 2, stage: t('train.preprocess') })}</Text>
-          <Tag color={statusColorMap[status]}>{t(statusTextKeyMap[status])}</Tag>
+          <StageStatusTag status={status} />
         </Space>
       }
       size="small"
@@ -114,8 +99,8 @@ export const PreprocessStep = ({ config, status, running, canRun, usage, onConfi
         </Col>
 
         <Col span={12}>
-          <Form.Item label={t('trainStep.np_process_label', { n: config.npProcess })} extra={t('trainStep.np_process_extra')}>
-            <Slider value={config.npProcess} onChange={(value) => onConfigChange({ npProcess: value })} min={1} max={8} step={1} disabled={running} />
+          <Form.Item label={t('trainStep.np_process_label_capped', { n: config.npProcess, cap: npCap })} extra={t('trainStep.np_process_extra')}>
+            <Slider value={Math.min(config.npProcess, npCap)} onChange={(value) => onConfigChange({ npProcess: value })} min={1} max={npCap} step={1} disabled={running} />
           </Form.Item>
         </Col>
       </Row>

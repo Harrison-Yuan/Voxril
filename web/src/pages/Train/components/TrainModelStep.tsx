@@ -1,8 +1,9 @@
-import { Card, Slider, Switch, Button, Space, Typography, Row, Col, Alert, Tag, Divider, Collapse, Progress } from 'antd'
+import { Card, Slider, Switch, Button, Space, Typography, Row, Col, Alert, Divider, Collapse, Progress } from 'antd'
 import { DeleteOutlined, ThunderboltOutlined, ApartmentOutlined, DownloadOutlined } from '@ant-design/icons'
 import type { WorkflowStage } from '@/store/trainStore'
 import type { ExperimentConfig } from '../hooks/useExperimentConfig'
 import type { PretrainedModelStatus, RunUsage } from '../services/trainApi'
+import { StageStatusTag } from './StageStatusTag'
 import { formatBytes } from '@/lib/formatBytes'
 import { useModelDownloadStore } from '@/store/modelDownloadStore'
 import { useI18n } from '@/i18n'
@@ -31,25 +32,6 @@ interface TrainModelStepProps {
   onStop: () => void
   onBuildIndex: () => void
   onClearTraining: () => void
-}
-
-/** 阶段状态 → 文案键，渲染时再经 t() 取词，切换语言才会刷新 */
-const statusTextKeyMap: Record<WorkflowStage, string> = {
-  pending: 'common.pending',
-  running: 'common.running',
-  done: 'common.done',
-  error: 'common.failed',
-  stale: 'trainStep.status_stale',
-  reclaimed: 'trainStep.status_reclaimed',
-}
-
-const statusColorMap: Record<WorkflowStage, string> = {
-  pending: 'default',
-  running: 'processing',
-  done: 'success',
-  error: 'error',
-  stale: 'warning',
-  reclaimed: 'default',
 }
 
 export const TrainModelStep = ({
@@ -103,7 +85,7 @@ export const TrainModelStep = ({
       title={
         <Space>
           <Text>{t('trainStep.step_title', { n: 4, stage: t('train.train_model') })}</Text>
-          <Tag color={statusColorMap[trainStatus]}>{t(statusTextKeyMap[trainStatus])}</Tag>
+          <StageStatusTag status={trainStatus} />
         </Space>
       }
       size="small"
@@ -211,7 +193,7 @@ export const TrainModelStep = ({
           <Space>
             <ApartmentOutlined />
             <Text strong>{t('trainStep.step_title', { n: 5, stage: t('train.build_index') })}</Text>
-            <Tag color={statusColorMap[indexStatus]}>{t(statusTextKeyMap[indexStatus])}</Tag>
+            <StageStatusTag status={indexStatus} />
           </Space>
           <br />
           <Text type="secondary" style={{ fontSize: 12 }}>

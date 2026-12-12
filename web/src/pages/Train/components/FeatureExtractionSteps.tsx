@@ -2,6 +2,7 @@ import { Card, Button, Space, Typography, Tag, Alert, Progress } from 'antd'
 import { SoundOutlined, ApartmentOutlined } from '@ant-design/icons'
 import type { WorkflowStage } from '@/store/trainStore'
 import type { RunUsage } from '../services/trainApi'
+import { StageStatusTag } from './StageStatusTag'
 import { formatBytes } from '@/lib/formatBytes'
 import { useI18n } from '@/i18n'
 
@@ -19,25 +20,6 @@ interface FeatureExtractionStepsProps {
   audioPercent?: number
   onExtractF0: () => void
   onExtractAudio: () => void
-}
-
-/** 阶段状态 → 文案键，渲染时再经 t() 取词，切换语言才会刷新 */
-const statusTextKeyMap: Record<WorkflowStage, string> = {
-  pending: 'common.pending',
-  running: 'common.running',
-  done: 'common.done',
-  error: 'common.failed',
-  stale: 'trainStep.status_stale',
-  reclaimed: 'trainStep.status_reclaimed',
-}
-
-const statusColorMap: Record<WorkflowStage, string> = {
-  pending: 'default',
-  running: 'processing',
-  done: 'success',
-  error: 'error',
-  stale: 'warning',
-  reclaimed: 'default',
 }
 
 export const FeatureExtractionSteps = ({
@@ -87,9 +69,7 @@ export const FeatureExtractionSteps = ({
             <SoundOutlined style={{ color: f0Status === 'done' ? 'var(--color-success)' : 'var(--color-text-tertiary)' }} />
             <div>
               <Text strong>{t('train.f0_extract')}</Text>
-              <Tag color={statusColorMap[f0Status]} style={{ marginLeft: 8 }}>
-                {t(statusTextKeyMap[f0Status])}
-              </Tag>
+              <StageStatusTag status={f0Status} style={{ marginLeft: 8 }} />
               <br />
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {t('trainStep.f0_desc')}
@@ -124,9 +104,7 @@ export const FeatureExtractionSteps = ({
           <ApartmentOutlined style={{ color: audioStatus === 'done' ? 'var(--color-success)' : 'var(--color-text-tertiary)' }} />
           <div>
             <Text strong>{t('train.audio_extract')}</Text>
-            <Tag color={statusColorMap[audioStatus]} style={{ marginLeft: 8 }}>
-              {t(statusTextKeyMap[audioStatus])}
-            </Tag>
+            <StageStatusTag status={audioStatus} style={{ marginLeft: 8 }} />
             <br />
             <Text type="secondary" style={{ fontSize: 12 }}>
               {t('trainStep.audio_desc')}

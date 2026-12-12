@@ -62,7 +62,11 @@ export function BatchTable({ batches, currentRunKey, running = false, onLoad, on
 
   if (showFingerprint) {
     columns.push({
-      title: t('trainStep.col_fingerprint'),
+      title: (
+        <Tooltip title={t('trainStep.fingerprint_tip')}>
+          <span>{t('trainStep.col_fingerprint')}</span>
+        </Tooltip>
+      ),
       dataIndex: 'fingerprint',
       width: 120,
       render: (fingerprint: string | null) =>
