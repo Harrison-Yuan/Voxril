@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Space, Typography, Alert, Modal, message, Card, Button, Descriptions } from 'antd'
 import { FolderOpenOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { listen } from '@tauri-apps/api/event'
@@ -29,6 +29,7 @@ const { Title, Text } = Typography
 
 export default function TrainV2Page() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const { config, saveConfig, loadConfigForExperiment, generateExpName, isLoaded } = useExperimentConfig()
 
   const noop = (..._args: unknown[]) => {}
@@ -893,7 +894,7 @@ export default function TrainV2Page() {
                   href="/models"
                   onClick={(e) => {
                     e.preventDefault()
-                    window.location.hash = '/models'
+                    navigate('/models')
                   }}
                 >
                   {t('nav.models')}
@@ -929,7 +930,7 @@ export default function TrainV2Page() {
                 href="/models"
                 onClick={(e) => {
                   e.preventDefault()
-                  window.location.hash = '/models'
+                  navigate('/models')
                 }}
               >
                 {t('nav.models')}
