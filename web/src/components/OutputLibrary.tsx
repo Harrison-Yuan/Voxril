@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Modal, Popover, Spin, Tag, message } from 'antd'
-import { AppstoreOutlined, PlayCircleOutlined, CheckCircleOutlined, DeleteOutlined, StarOutlined, StarFilled, ReloadOutlined } from '@ant-design/icons'
+import { Button, Modal, Popover, Spin, Tag, Tooltip, message } from 'antd'
+import { AppstoreOutlined, PlayCircleOutlined, CheckCircleOutlined, DeleteOutlined, StarOutlined, StarFilled, ReloadOutlined, FolderOpenOutlined } from '@ant-design/icons'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { outputsApi } from '@/api/outputs'
 import type { OutputItem } from '@/api/outputs'
+import { workspaceApi } from '@/api/workspace'
 import { formatBytes, formatDuration } from '@/lib/formatBytes'
+import { formatRunDate } from '@/pages/Train/components/BatchTable'
 import { useI18n } from '@/i18n'
 
 function SectionHeader({ children }: { children: React.ReactNode }) {
@@ -144,6 +146,15 @@ export function OutputLibrary({ refreshToken, title, onlyWorks = false }: Output
     })
   }
 
+  /** 成品落盘在工作区里，用户想拿去别的软件用却找不到路径，所以每条都要能一键定位 */
+  const handleReveal = async (item: OutputItem) => {
+    try {
+      await workspaceApi.revealInFolder(item.path)
+    } catch (e: any) {
+      message.error(t('library.reveal_failed', { msg: e?.message || e }))
+    }
+  }
+
   return (
     <div className="ant-card" style={{ padding: 0 }}>
       <SectionHeader>
@@ -162,7 +173,10 @@ export function OutputLibrary({ refreshToken, title, onlyWorks = false }: Output
           groups.map((group) => (
             <div key={group.runId} style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <code style={{ fontSize: 12, color: 'var(--color-primary-hover)' }}>{group.runId}</code>
+                {/* 批次号是 `260304-1530` 这种内部格式，用户读不懂，展示时转成日期时间 */}
+                <code style={{ fontSize: 12, color: 'var(--color-primary-hover)' }} title={group.runId}>
+                  {formatRunDate(group.runId)}
+                </code>
                 {group.voice && <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>· {group.voice}</span>}
                 <span style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>{t('library.item_count', { count: group.list.length })}</span>
               </div>
@@ -181,7 +195,9 @@ export function OutputLibrary({ refreshToken, title, onlyWorks = false }: Output
                       {item.kind === 'mixed' ? t('library.kind_work') : t('library.kind_vocal')}
                     </Tag>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.song || item.path.split('/').pop()}</div>
+                      <Tooltip title={item.path} placement="topLeft">
+                        <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.song || item.path.split('/').pop()}</div>
+                      </Tooltip>
                       <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
                         {formatDuration(item.duration_secs)} · key{item.transpose >= 0 ? `+${item.transpose}` : item.transpose} · {formatBytes(item.bytes)}
                         {item.finalized ? t('library.finalized_tag') : ''}
@@ -209,6 +225,7 @@ export function OutputLibrary({ refreshToken, title, onlyWorks = false }: Output
                     {!item.finalized && (
                       <Button size="small" type="text" icon={<CheckCircleOutlined />} loading={busyPath === item.path} onClick={() => handleFinalize(item)} title={t('library.finalize_tip')} />
                     )}
+                    <Button size="small" type="text" icon={<FolderOpenOutlined />} onClick={() => handleReveal(item)} title={t('library.reveal_tip')} />
                     <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => handleDelete(item)} />
                   </div>
                   {playing === item.path && <audio controls autoPlay src={convertFileSrc(item.path)} style={{ width: '100%', marginTop: 8 }} />}

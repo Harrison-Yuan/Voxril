@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Col, Collapse, Drawer, Empty, Progress, Row, Segmented, Select, Slider, Spin, Steps, Tag, Tooltip, message } from 'antd'
+import { Alert, Button, Col, Collapse, Drawer, Empty, Progress, Row, Segmented, Select, Slider, Spin, Steps, Tag, Tooltip, Typography, message } from 'antd'
 import {
   AudioOutlined,
   CustomerServiceOutlined,
+  FolderOpenOutlined,
   PlayCircleOutlined,
   QuestionCircleOutlined,
   ReloadOutlined,
@@ -19,6 +20,7 @@ import LogViewer from '../../components/LogViewer'
 import { OutputLibrary } from '../../components/OutputLibrary'
 import { COVER_PARAM_PRESETS, coverApi, DEFAULT_COVER_PARAMS } from '@/api/cover'
 import type { CoverParams, CoverPresetKey, CoverVoice } from '@/api/cover'
+import { workspaceApi } from '@/api/workspace'
 import { useCoverStore, type CoverStage } from '@/store/coverStore'
 import { useI18n } from '@/i18n'
 
@@ -344,8 +346,28 @@ export default function CoverPage() {
           </SectionHeader>
           <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <audio controls autoPlay src={convertFileSrc(result.mixed_path)} style={{ width: '100%' }} />
-            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', wordBreak: 'break-all' }}>{result.mixed_path}</div>
+            <Typography.Text
+              type="secondary"
+              code
+              copyable={{ text: result.mixed_path, tooltips: [t('library.copy_path'), t('library.path_copied')] }}
+              style={{ fontSize: 11, wordBreak: 'break-all' }}
+            >
+              {result.mixed_path}
+            </Typography.Text>
             <div style={{ display: 'flex', gap: 8 }}>
+              <Button
+                size="small"
+                icon={<FolderOpenOutlined />}
+                onClick={async () => {
+                  try {
+                    await workspaceApi.revealInFolder(result.mixed_path)
+                  } catch (e: any) {
+                    message.error(t('library.reveal_failed', { msg: e?.message || e }))
+                  }
+                }}
+              >
+                {t('library.reveal_in_folder')}
+              </Button>
               <Button size="small" icon={<ReloadOutlined />} disabled={running} onClick={handleGenerate}>
                 {t('cover.regenerate')}
               </Button>

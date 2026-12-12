@@ -286,6 +286,27 @@ pub fn open_path(path: &str) -> std::io::Result<()> {
     }
 }
 
+/// 在文件管理器中定位并选中某个文件；传入目录时等价于 `open_path`。
+/// 直接对文件调用 `open` 会用默认播放器打开它，用户想「找到这个文件」时反而找不到。
+pub fn reveal_path(path: &str) -> std::io::Result<()> {
+    if Path::new(path).is_dir() {
+        return open_path(path);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer")
+            .arg(format!("/select,{}", path))
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("open").arg("-R").arg(path).spawn().map(|_| ())
+    }
+}
+
 /// 应用数据目录名，沿用历史标识以兼容旧版本数据。
 const DATA_DIR_NAME: &str = "com.rvc.webui";
 

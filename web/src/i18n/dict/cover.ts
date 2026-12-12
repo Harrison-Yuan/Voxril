@@ -90,6 +90,11 @@ export const cover = {
     'library.works_title': '作品列表',
     'library.params': '参数',
     'library.params_title': '生成参数',
+    'library.reveal_tip': '在文件夹中显示',
+    'library.reveal_failed': '打开所在文件夹失败：{msg}',
+    'library.copy_path': '复制路径',
+    'library.path_copied': '路径已复制',
+    'library.reveal_in_folder': '在文件夹中显示',
 
     // ── 日志查看器 ──
     'log.empty': '暂无日志输出',
@@ -184,6 +189,11 @@ export const cover = {
     'library.works_title': 'Covers',
     'library.params': 'Params',
     'library.params_title': 'Generation parameters',
+    'library.reveal_tip': 'Show in folder',
+    'library.reveal_failed': 'Failed to open the containing folder: {msg}',
+    'library.copy_path': 'Copy path',
+    'library.path_copied': 'Path copied',
+    'library.reveal_in_folder': 'Show in folder',
 
     // ── 日志查看器 ──
     'log.empty': 'No log output yet',

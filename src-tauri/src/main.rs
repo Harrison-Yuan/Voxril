@@ -389,6 +389,7 @@ async fn main() {
             commands::file::list_audio_files,
             commands::file::list_dataset_audio,
             commands::file::open_in_finder,
+            commands::file::reveal_in_folder,
             commands::file::open_in_vscode,
             commands::file::reclaim_run,
             commands::file::reset_experiment,

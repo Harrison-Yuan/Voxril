@@ -17,4 +17,9 @@ export const workspaceApi = {
   async openInFinder(path: string): Promise<void> {
     await invoke('open_in_finder', { path })
   },
+
+  /** 在文件管理器中定位并选中文件；传目录则打开该目录 */
+  async revealInFolder(path: string): Promise<void> {
+    await invoke('reveal_in_folder', { path })
+  },
 }

@@ -134,6 +134,12 @@ pub async fn open_in_finder(path: String) -> Result<(), String> {
         .map_err(|e| format!("Failed to open in Finder: {}", e))
 }
 
+/// 在文件管理器中选中某个文件（目录则打开该目录）
+#[tauri::command]
+pub async fn reveal_in_folder(path: String) -> Result<(), String> {
+    crate::platform::reveal_path(&path).map_err(|e| format!("Failed to reveal in folder: {}", e))
+}
+
 #[tauri::command]
 pub async fn open_in_vscode(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
