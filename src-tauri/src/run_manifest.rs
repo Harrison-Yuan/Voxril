@@ -16,7 +16,8 @@ pub const RUN_MANIFEST_FILE: &str = "run.json";
 /// 指纹算法版本。改变被哈希的内容或顺序时递增，旧批次会自动降级为"需重跑"。
 const FINGERPRINT_SCHEMA: &str = "v1";
 
-/// 参与 pipeline_version 的脚本。任一文件内容变化都会使旧批次的 stage 失效。
+/// 整条管线的脚本集合，只写进 `manifest.pipeline_version` 作批次溯源记录，
+/// 不再参与失效判定（判定见 STAGE_SCRIPTS）。
 const PIPELINE_FILES: &[&str] = &[
     "infer/modules/train/preprocess_optimized.py",
     "infer/modules/train/extract/extract_f0_print.py",
@@ -24,6 +25,50 @@ const PIPELINE_FILES: &[&str] = &[
     "infer/modules/train/train.py",
     "infer/lib/train/process_ckpt.py",
     "infer/lib/train/utils.py",
+];
+
+/// 每个阶段真正依赖的脚本 = 产出它的脚本 + 产出它所消费的上游产物的脚本。
+///
+/// 失效判定必须按阶段分开展示，不能共用一个全局哈希：0.4.10 只改了 train.py
+/// （加断点续训），结果所有老批次的预处理 / F0 / HuBERT 产物一起被打成"需重跑"，
+/// 而这三步的产物跟训练脚本毫无关系，用户被迫白跑一遍又一遍却再也进不了训练。
+const STAGE_SCRIPTS: &[(&str, &[&str])] = &[
+    (
+        "preprocess",
+        &["infer/modules/train/preprocess_optimized.py"],
+    ),
+    (
+        "f0",
+        &[
+            "infer/modules/train/preprocess_optimized.py",
+            "infer/modules/train/extract/extract_f0_print.py",
+        ],
+    ),
+    (
+        "feature",
+        &[
+            "infer/modules/train/preprocess_optimized.py",
+            "infer/modules/train/extract_feature_print.py",
+        ],
+    ),
+    (
+        "train",
+        &[
+            "infer/modules/train/preprocess_optimized.py",
+            "infer/modules/train/extract/extract_f0_print.py",
+            "infer/modules/train/extract_feature_print.py",
+            "infer/modules/train/train.py",
+            "infer/lib/train/process_ckpt.py",
+            "infer/lib/train/utils.py",
+        ],
+    ),
+    (
+        "index",
+        &[
+            "infer/modules/train/preprocess_optimized.py",
+            "infer/modules/train/extract_feature_print.py",
+        ],
+    ),
 ];
 
 /// 参与指纹计算的目录名，内容全为可再生缓存，不应影响批次一致性。
@@ -54,6 +99,11 @@ pub struct StageInfo {
     pub status: StageStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_hash: Option<String>,
+    /// 产出该阶段时对应脚本集合的内容哈希，用于只作废真正受影响的阶段。
+    /// 旧批次没有这个字段（当年只记了一个全局哈希，无法还原每个阶段的版本），
+    /// 读出来是 None；None 一律不按管线变化作废，产物确认时再回填。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epoch: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +128,46 @@ pub struct RunStages {
     pub train: StageInfo,
     #[serde(default)]
     pub index: StageInfo,
+}
+
+/// 五个阶段各自的脚本版本，顺序与 `stages_mut` 一致。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StageVersions {
+    pub preprocess: String,
+    pub f0: String,
+    pub feature: String,
+    pub train: String,
+    pub index: String,
+}
+
+impl StageVersions {
+    fn array(&self) -> [&str; 5] {
+        [
+            self.preprocess.as_str(),
+            self.f0.as_str(),
+            self.feature.as_str(),
+            self.train.as_str(),
+            self.index.as_str(),
+        ]
+    }
+}
+
+/// 当前各阶段的脚本版本。`project_root` 下缺脚本时该组哈希照常产出
+/// （按缺失内容参与哈希），调用方不会因为版本算不出来而阻断流程。
+pub fn stage_versions(project_root: &Path) -> StageVersions {
+    let mut versions = StageVersions::default();
+    for (name, files) in STAGE_SCRIPTS {
+        let hash = hash_files(project_root, files);
+        match *name {
+            "preprocess" => versions.preprocess = hash,
+            "f0" => versions.f0 = hash,
+            "feature" => versions.feature = hash,
+            "train" => versions.train = hash,
+            "index" => versions.index = hash,
+            _ => unreachable!("STAGE_SCRIPTS 出现了未知阶段名: {}", name),
+        }
+    }
+    versions
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -172,17 +262,26 @@ impl RunManifest {
         }
     }
 
-    /// 当 dataset 指纹或 pipeline 版本变化时，把已完成阶段降级为 stale。
-    /// 返回是否有阶段被降级，供调用方决定是否提示用户。
-    pub fn invalidate_if_changed(&mut self, dataset_fingerprint: &str, pipeline_version: &str) -> bool {
+    /// 数据集或产出脚本变化时，把已完成阶段降级为 stale。返回是否有阶段被降级。
+    ///
+    /// - 数据集指纹变了：素材确实换了，五个阶段全部作废。
+    /// - 素材没变：只作废"自己那组脚本改过"的阶段。`pipeline_hash` 为 None 的旧批次
+    ///   无从还原当时的分阶段版本，不按管线变化作废——否则每次发版都把用户已有的
+    ///   预处理和特征成果打成需重跑（0.4.10 就踩过这个坑）。
+    pub fn invalidate_if_changed(&mut self, dataset_fingerprint: &str, versions: &StageVersions) -> bool {
         let dataset_changed = self.dataset.fingerprint != dataset_fingerprint;
-        let pipeline_changed = self.pipeline_version != pipeline_version;
-        if !dataset_changed && !pipeline_changed {
-            return false;
-        }
+        let current = versions.array();
         let mut changed = false;
-        for stage in self.stages_mut() {
-            if stage.status == StageStatus::Done {
+        for (stage, version) in self.stages_mut().into_iter().zip(current) {
+            if stage.status != StageStatus::Done {
+                continue;
+            }
+            let obsolete = dataset_changed
+                || stage
+                    .pipeline_hash
+                    .as_deref()
+                    .is_some_and(|prev| prev != version);
+            if obsolete {
                 stage.status = StageStatus::Stale;
                 changed = true;
             }
@@ -316,8 +415,8 @@ pub fn fingerprint_dir(dir: &Path) -> Result<String> {
     Ok(fingerprint_entries(entries))
 }
 
-/// Python 管线代码的内容哈希。脚本缺失时返回空串，由调用方决定是否阻断。
-pub fn pipeline_version(project_root: &Path) -> String {
+/// 一组脚本的内容哈希（顺序无关，缺失的脚本以固定标记参与哈希）。
+fn hash_files(project_root: &Path, files: &[&str]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for b in bytes {
@@ -326,7 +425,7 @@ pub fn pipeline_version(project_root: &Path) -> String {
         }
     };
     feed(FINGERPRINT_SCHEMA.as_bytes());
-    for rel in PIPELINE_FILES {
+    for rel in files {
         let path = project_root.join(rel);
         feed(rel.as_bytes());
         feed(b"\0");
@@ -340,6 +439,11 @@ pub fn pipeline_version(project_root: &Path) -> String {
         feed(b"\n");
     }
     hex64(hash)
+}
+
+/// 整条管线的版本，写进 run.json 仅作批次溯源记录，不参与失效判定。
+pub fn pipeline_version(project_root: &Path) -> String {
+    hash_files(project_root, PIPELINE_FILES)
 }
 
 pub fn manifest_path(run_dir: &Path) -> PathBuf {
@@ -534,9 +638,8 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    #[test]
-    fn invalidate_marks_done_stages_stale() {
-        let mut manifest = RunManifest::new(
+    fn sample_manifest() -> RunManifest {
+        RunManifest::new(
             "261122-0156",
             "harrison",
             "40k",
@@ -556,14 +659,96 @@ mod tests {
                 f0_method: None,
                 np: None,
             }),
-        );
+        )
+    }
+
+    fn versions(a: &str, f0: &str, feature: &str, train: &str, index: &str) -> StageVersions {
+        StageVersions {
+            preprocess: a.to_string(),
+            f0: f0.to_string(),
+            feature: feature.to_string(),
+            train: train.to_string(),
+            index: index.to_string(),
+        }
+    }
+
+    #[test]
+    fn dataset_change_marks_every_done_stage_stale() {
+        let mut manifest = sample_manifest();
         manifest.stages.preprocess.status = StageStatus::Done;
         manifest.stages.preprocess.manifest_hash = Some("h".to_string());
         manifest.stages.train.status = StageStatus::Pending;
+        // 素材变了要连已记录的阶段哈希一起作废，所以此处即便各阶段版本都对得上也得降级
+        manifest.stages.preprocess.pipeline_hash = Some("pp".to_string());
 
-        assert!(manifest.invalidate_if_changed("other", "pv"));
+        assert!(manifest.invalidate_if_changed("other", &versions("pp", "p0", "pf", "pt", "pi")));
         assert_eq!(manifest.stages.preprocess.status, StageStatus::Stale);
         assert_eq!(manifest.stages.train.status, StageStatus::Pending);
-        assert!(!manifest.invalidate_if_changed("other", "pv"));
+        assert!(!manifest.invalidate_if_changed("other", &versions("pp", "p0", "pf", "pt", "pi")));
+    }
+
+    #[test]
+    fn script_change_only_invalidates_its_own_stage() {
+        let mut manifest = sample_manifest();
+        for (stage, hash) in [
+            (&mut manifest.stages.preprocess, "pp"),
+            (&mut manifest.stages.f0, "p0"),
+            (&mut manifest.stages.feature, "pf"),
+            (&mut manifest.stages.train, "pt"),
+        ] {
+            stage.status = StageStatus::Done;
+            stage.pipeline_hash = Some(hash.to_string());
+        }
+
+        // 只改了训练脚本：训练阶段失效，前三步的产物依然有效
+        assert!(manifest.invalidate_if_changed("fp", &versions("pp", "p0", "pf", "pt2", "pi")));
+        assert_eq!(manifest.stages.preprocess.status, StageStatus::Done);
+        assert_eq!(manifest.stages.f0.status, StageStatus::Done);
+        assert_eq!(manifest.stages.feature.status, StageStatus::Done);
+        assert_eq!(manifest.stages.train.status, StageStatus::Stale);
+    }
+
+    #[test]
+    fn legacy_stage_without_pipeline_hash_is_not_marked_stale() {
+        let mut manifest = sample_manifest();
+        manifest.stages.preprocess.status = StageStatus::Done;
+        // 旧批次只有全局哈希，没有分阶段哈希，不能凭"版本对不上"就判它需重跑
+        assert_eq!(manifest.stages.preprocess.pipeline_hash, None);
+
+        assert!(!manifest.invalidate_if_changed("fp", &versions("新", "新", "新", "新", "新")));
+        assert_eq!(manifest.stages.preprocess.status, StageStatus::Done);
+    }
+
+    #[test]
+    fn train_script_edit_does_not_touch_upstream_stage_versions() {
+        let root = temp_dir("stage_versions");
+        for rel in PIPELINE_FILES {
+            let p = root.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, b"print('v1')").unwrap();
+        }
+        let before = stage_versions(&root);
+        fs::write(root.join("infer/modules/train/train.py"), b"print('v2')").unwrap();
+        let after = stage_versions(&root);
+
+        // 这是 0.4.10 的实际事故：改 train.py 把预处理和两步特征提取全打成需重跑
+        assert_eq!(before.preprocess, after.preprocess);
+        assert_eq!(before.f0, after.f0);
+        assert_eq!(before.feature, after.feature);
+        assert_eq!(before.index, after.index);
+        assert_ne!(before.train, after.train);
+
+        // 改预处理脚本则会顺着依赖链牵连 f0/feature/train，但不该牵连 index 之外的东西
+        fs::write(
+            root.join("infer/modules/train/preprocess_optimized.py"),
+            b"print('v3')",
+        )
+        .unwrap();
+        let third = stage_versions(&root);
+        assert_ne!(after.preprocess, third.preprocess);
+        assert_ne!(after.f0, third.f0);
+        assert_ne!(after.feature, third.feature);
+        assert_ne!(after.train, third.train);
+        fs::remove_dir_all(&root).ok();
     }
 }

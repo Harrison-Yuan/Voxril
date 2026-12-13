@@ -385,8 +385,8 @@ fn prepare_existing_batch(
     let fingerprint = run_manifest::fingerprint_dir(trainset_dir)
         .map_err(|e| format!("计算数据集指纹失败：{}", e))?;
     let pipeline_now = run_manifest::pipeline_version(project_root);
-    // 先按旧指纹比对：数据集或管线变了，已完成阶段立即降级为 stale
-    manifest.invalidate_if_changed(&fingerprint, &pipeline_now);
+    // 先按旧指纹比对：素材变了全部作废；素材没变则只作废脚本真正改过的阶段
+    manifest.invalidate_if_changed(&fingerprint, &run_manifest::stage_versions(project_root));
 
     manifest.dataset = DatasetInfo {
         source: relativize(workspace_root, trainset_dir),
@@ -499,7 +499,13 @@ fn probe_stages(work_dir: &Path, if_f0: bool) -> StageProbe {
 }
 
 /// 同步单个阶段：产物在则 done，产物被删则 stale。返回是否有变化。
-fn sync_stage(stage: &mut StageInfo, done: bool, hash: impl FnOnce() -> Option<String>) -> bool {
+/// `version` 是该阶段产出脚本的当前哈希，done 时一并记录，供后续按阶段判失效。
+fn sync_stage(
+    stage: &mut StageInfo,
+    done: bool,
+    version: &str,
+    hash: impl FnOnce() -> Option<String>,
+) -> bool {
     match (stage.status, done) {
         (StageStatus::Done, false) => {
             stage.status = StageStatus::Stale;
@@ -509,6 +515,7 @@ fn sync_stage(stage: &mut StageInfo, done: bool, hash: impl FnOnce() -> Option<S
         (StageStatus::Reclaimed, false) => false,
         (status, true) if status != StageStatus::Done => {
             stage.status = StageStatus::Done;
+            stage.pipeline_hash = Some(version.to_string());
             if let Some(h) = hash() {
                 stage.manifest_hash = Some(h);
             }
@@ -517,25 +524,36 @@ fn sync_stage(stage: &mut StageInfo, done: bool, hash: impl FnOnce() -> Option<S
             }
             true
         }
+        // 旧批次升级到分版本判定后，产物已确认存在但缺阶段哈希：补记，
+        // 下一次真正改动这一步的脚本时才能被发现
+        (StageStatus::Done, true) if stage.pipeline_hash.is_none() => {
+            stage.pipeline_hash = Some(version.to_string());
+            true
+        }
         _ => false,
     }
 }
 
-fn apply_probe(manifest: &mut RunManifest, probe: &StageProbe, work_dir: &Path) -> bool {
+fn apply_probe(
+    manifest: &mut RunManifest,
+    probe: &StageProbe,
+    work_dir: &Path,
+    versions: &run_manifest::StageVersions,
+) -> bool {
     let if_f0 = manifest.if_f0;
     let mut changed = false;
 
-    changed |= sync_stage(&mut manifest.stages.preprocess, probe.preprocess, || {
+    changed |= sync_stage(&mut manifest.stages.preprocess, probe.preprocess, &versions.preprocess, || {
         run_manifest::fingerprint_dir(&work_dir.join("0_gt_wavs")).ok()
     });
-    changed |= sync_stage(&mut manifest.stages.f0, probe.f0, || {
+    changed |= sync_stage(&mut manifest.stages.f0, probe.f0, &versions.f0, || {
         if if_f0 {
             run_manifest::fingerprint_dir(&work_dir.join("2a_f0")).ok()
         } else {
             None
         }
     });
-    changed |= sync_stage(&mut manifest.stages.feature, probe.feature, || {
+    changed |= sync_stage(&mut manifest.stages.feature, probe.feature, &versions.feature, || {
         run_manifest::fingerprint_dir(&work_dir.join("3_feature768")).ok()
     });
 
@@ -547,9 +565,14 @@ fn apply_probe(manifest: &mut RunManifest, probe: &StageProbe, work_dir: &Path) 
         (status, Some(epoch)) if status != StageStatus::Done => {
             let stage = &mut manifest.stages.train;
             stage.status = StageStatus::Done;
+            stage.pipeline_hash = Some(versions.train.clone());
             stage.epoch = Some(epoch.max(0) as u32);
             stage.started_at.get_or_insert(run_manifest::now_ts());
             stage.finished_at.get_or_insert(run_manifest::now_ts());
+            changed = true;
+        }
+        (StageStatus::Done, Some(_)) if manifest.stages.train.pipeline_hash.is_none() => {
+            manifest.stages.train.pipeline_hash = Some(versions.train.clone());
             changed = true;
         }
         _ => {}
@@ -563,9 +586,14 @@ fn apply_probe(manifest: &mut RunManifest, probe: &StageProbe, work_dir: &Path) 
         (status, Some((ntotal, n_ivf))) if status != StageStatus::Done => {
             let stage = &mut manifest.stages.index;
             stage.status = StageStatus::Done;
+            stage.pipeline_hash = Some(versions.index.clone());
             stage.ntotal = Some(ntotal);
             stage.n_ivf = Some(n_ivf);
             stage.finished_at.get_or_insert(run_manifest::now_ts());
+            changed = true;
+        }
+        (StageStatus::Done, Some(_)) if manifest.stages.index.pipeline_hash.is_none() => {
+            manifest.stages.index.pipeline_hash = Some(versions.index.clone());
             changed = true;
         }
         _ => {}
@@ -637,13 +665,13 @@ fn refresh_manifest(
     work_dir: &Path,
 ) -> Option<RunManifest> {
     let mut manifest = run_manifest::read_manifest(manifest_path).ok()?;
+    let versions = run_manifest::stage_versions(project_root);
     let probe = probe_stages(work_dir, manifest.if_f0);
-    let mut changed = apply_probe(&mut manifest, &probe, work_dir);
+    let mut changed = apply_probe(&mut manifest, &probe, work_dir, &versions);
     changed |= demote_dead_running(&mut manifest, work_dir);
 
-    let pipeline_now = run_manifest::pipeline_version(project_root);
     if let Some(fp) = dataset_fingerprint_now(workspace_root, &manifest) {
-        changed |= manifest.invalidate_if_changed(&fp, &pipeline_now);
+        changed |= manifest.invalidate_if_changed(&fp, &versions);
     }
 
     if changed {
@@ -800,12 +828,12 @@ async fn finalize_training(
         }
     }
 
+    let versions = run_manifest::stage_versions(project_root);
     let probe = probe_stages(work_dir, manifest.if_f0);
-    apply_probe(&mut manifest, &probe, work_dir);
+    apply_probe(&mut manifest, &probe, work_dir, &versions);
 
-    let pipeline_now = run_manifest::pipeline_version(project_root);
     if let Some(fp) = dataset_fingerprint_now(workspace_root, &manifest) {
-        manifest.invalidate_if_changed(&fp, &pipeline_now);
+        manifest.invalidate_if_changed(&fp, &versions);
     }
 
     if let Err(e) = run_manifest::write_manifest(&path, &manifest) {
@@ -2240,4 +2268,113 @@ pub async fn start_train_progress_stream(
         crate::events::stream_train_progress(app, exp_dir, total_epoch, event_id).await;
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run_manifest::StageVersions;
+
+    fn versions() -> StageVersions {
+        StageVersions {
+            preprocess: "pp".to_string(),
+            f0: "p0".to_string(),
+            feature: "pf".to_string(),
+            train: "pt".to_string(),
+            index: "pi".to_string(),
+        }
+    }
+
+    /// 复刻 0.4.10 之后的现场：素材没变、四步产物齐全，
+    /// 但批次清单里的 preprocess/f0/feature 都被打成了 stale，且没有分阶段哈希。
+    /// 修复前每次刷新都会 stale → done → stale 来回翻，界面永远停在"重新执行数据预处理"，
+    /// 训练按钮因为特征阶段不是 done 而一直点不动。
+    #[test]
+    fn stale_batch_with_intact_products_recovers_and_stays_recovered() {
+        let mut manifest = RunManifest::new(
+            "261202-1802",
+            "测试",
+            "40k",
+            "v2",
+            true,
+            "old-global-hash",
+            DatasetInfo {
+                source: "inputs/training/测试".to_string(),
+                fingerprint: "fp".to_string(),
+                splits: 1,
+                total_seconds: None,
+            },
+            None,
+        );
+        for stage in [
+            &mut manifest.stages.preprocess,
+            &mut manifest.stages.f0,
+            &mut manifest.stages.feature,
+        ] {
+            stage.status = StageStatus::Stale;
+        }
+        manifest.stages.train.status = StageStatus::Failed;
+
+        let probe = StageProbe {
+            preprocess: true,
+            f0: true,
+            feature: true,
+            train: None,
+            index: None,
+        };
+        let work_dir = Path::new("/nonexistent-work-dir-for-test");
+
+        apply_probe(&mut manifest, &probe, work_dir, &versions());
+        manifest.invalidate_if_changed("fp", &versions());
+
+        assert_eq!(manifest.stages.preprocess.status, StageStatus::Done);
+        assert_eq!(manifest.stages.f0.status, StageStatus::Done);
+        assert_eq!(manifest.stages.feature.status, StageStatus::Done);
+        // 回填了分阶段哈希，将来真的改到某一步的脚本时才能被识别出来
+        assert_eq!(manifest.stages.preprocess.pipeline_hash.as_deref(), Some("pp"));
+        assert_eq!(manifest.stages.feature.pipeline_hash.as_deref(), Some("pf"));
+
+        // 再刷新一次：必须稳定在 done，不能来回翻
+        apply_probe(&mut manifest, &probe, work_dir, &versions());
+        assert!(!manifest.invalidate_if_changed("fp", &versions()));
+        assert_eq!(manifest.stages.preprocess.status, StageStatus::Done);
+    }
+
+    /// 改了训练脚本之后，已完成的预处理与特征成果必须原样保留。
+    #[test]
+    fn train_script_bump_keeps_products_and_stales_only_training() {
+        let mut manifest = RunManifest::new(
+            "261202-1802",
+            "测试",
+            "40k",
+            "v2",
+            true,
+            "old-global-hash",
+            DatasetInfo {
+                source: "inputs/training/测试".to_string(),
+                fingerprint: "fp".to_string(),
+                splits: 1,
+                total_seconds: None,
+            },
+            None,
+        );
+        let probe = StageProbe {
+            preprocess: true,
+            f0: true,
+            feature: true,
+            train: Some(80),
+            index: None,
+        };
+        let work_dir = Path::new("/nonexistent-work-dir-for-test");
+        apply_probe(&mut manifest, &probe, work_dir, &versions());
+        assert_eq!(manifest.stages.preprocess.status, StageStatus::Done);
+
+        let mut bumped = versions();
+        bumped.train = "pt-new".to_string();
+        assert!(manifest.invalidate_if_changed("fp", &bumped));
+        assert_eq!(manifest.stages.preprocess.status, StageStatus::Done);
+        assert_eq!(manifest.stages.f0.status, StageStatus::Done);
+        assert_eq!(manifest.stages.feature.status, StageStatus::Done);
+        assert_eq!(manifest.stages.train.status, StageStatus::Stale);
+    }
 }
