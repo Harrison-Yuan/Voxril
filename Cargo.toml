@@ -6,7 +6,7 @@
 # 这样 target 仍在 src-tauri/target/，两个 release workflow 里写死的
 # `src-tauri/target/<triple>/release/bundle/...` 产物路径才不会被破坏。
 #
-# 配音领域模型 voxril-dub 属于 Voxril-Dub 产品仓，不放这里：
+# 配音领域模型（原 voxril-dub）已迁往 Castvox 产品仓，不放这里：
 # 内核只收两个产品都要用的能力，否则训练域的改动会牵动新产品。
 members = ["crates/voxril-core", "crates/voxril-media"]
 # 显式排除：仓库内的独立包若既不是成员也没被排除，cargo 会报
