@@ -59,17 +59,18 @@ pub async fn separate_vocals(
     let python_code = format!(
         r#"
 import json, os, sys
-sys.path.insert(0, r'{}')
+# 路径经 argv 传入：Windows 路径嵌进字符串字面量时反斜杠转义会被静默解释
+sys.path.insert(0, sys.argv[1])
 sys.stderr.write("UVR_DEBUG_PYTHON=" + sys.executable + "\n")
 sys.stderr.flush()
 
 from infer.modules.vocal_sep_mps import separate, separate_batch
 
-input_path = r'{}'
-vocal_dir = r'{}'
-ins_dir = r'{}'
-format = '{}'
-model_name = '{}'
+input_path = sys.argv[2]
+vocal_dir = sys.argv[3]
+ins_dir = sys.argv[4]
+format = sys.argv[5]
+model_name = sys.argv[6]
 
 os.makedirs(vocal_dir, exist_ok=True)
 os.makedirs(ins_dir, exist_ok=True)
@@ -97,17 +98,21 @@ else:
         'vocal_files': [result.get('vocal_path', '')] if result.get('ok') else [],
         'instrumental_files': [result.get('instrumental_path', '')] if result.get('ok') else []
     }}))
-"#,
-        state.project_root.display(),
-        request.input_path,
-        vocal_dir,
-        instrumental_dir,
-        request.format,
-        request.model_name,
-    );
+"#);
 
     let result = executor
-        .run_script("-c", vec![python_code])
+        .run_script(
+            "-c",
+            vec![
+                python_code,
+                state.project_root.to_string_lossy().to_string(),
+                request.input_path.clone(),
+                vocal_dir.clone(),
+                instrumental_dir.clone(),
+                request.format.clone(),
+                request.model_name.clone(),
+            ],
+        )
         .await
         .map_err(|e| format!("Vocal separation failed: {}", e))?;
 
@@ -195,7 +200,13 @@ pub(crate) async fn do_separate_vocals_streaming(
         r#"
 import json, os, sys, subprocess
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-sys.path.insert(0, r'{project_root}')
+# 路径经 argv 传入（在装依赖之前先取好，失败分支也要能回显目录）
+input_path = sys.argv[2]
+vocal_dir = sys.argv[3]
+ins_dir = sys.argv[4]
+fmt = sys.argv[5]
+model_name = sys.argv[6]
+sys.path.insert(0, sys.argv[1])
 sys.stderr.write("UVR_DEBUG_PYTHON=" + sys.executable + "\n")
 sys.stderr.flush()
 
@@ -216,8 +227,8 @@ except ImportError:
         print(json.dumps({{
             'ok': False,
             'message': 'audio-separator 安装失败，请检查网络后重试。\n' + result.stderr[-500:],
-            'vocal_dir': r'{vocal_dir}',
-            'instrumental_dir': r'{ins_dir}',
+            'vocal_dir': vocal_dir,
+            'instrumental_dir': ins_dir,
             'vocal_files': [],
             'instrumental_files': [],
         }}))
@@ -233,12 +244,6 @@ sys.stdout.write("[UVR_PROGRESS] 资源自适应：线程 {{_nt}}，可用内存
 sys.stdout.flush()
 
 from infer.modules.vocal_sep_mps import separate, separate_batch
-
-input_path = r'{input_path}'
-vocal_dir = r'{vocal_dir}'
-ins_dir = r'{ins_dir}'
-fmt = '{format}'
-model_name = '{model_name}'
 
 os.makedirs(vocal_dir, exist_ok=True)
 os.makedirs(ins_dir, exist_ok=True)
@@ -267,15 +272,22 @@ else:
         'instrumental_files': [result.get('instrumental_path', '')] if result.get('ok') else []
     }}))
 "#,
-        project_root = project_root.display(),
-        input_path = request.input_path,
-        vocal_dir = vocal_dir,
-        ins_dir = instrumental_dir,
-        format = request.format,
-        model_name = request.model_name,
+        pip_extra = pip_extra,
     );
 
-    let mut cmd = executor.build_command("-c", vec![python_code], 0);
+    let mut cmd = executor.build_command(
+        "-c",
+        vec![
+            python_code,
+            project_root.to_string_lossy().to_string(),
+            request.input_path.clone(),
+            vocal_dir.clone(),
+            instrumental_dir.clone(),
+            request.format.clone(),
+            request.model_name.clone(),
+        ],
+        0,
+    );
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped());
 

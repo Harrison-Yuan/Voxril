@@ -271,19 +271,21 @@ try:
 except Exception:
     pass
 
-os.environ['weight_root'] = r'{}'
-os.environ['index_root'] = r'{}'
-os.environ['rmvpe_root'] = r'{}/assets/rmvpe'
-os.environ['hubert_path'] = r'{}/assets/hubert/vec-768-layer-12.onnx'
+# 路径与参数经 argv 传入（sys.argv[1..]）：Windows 路径嵌进字符串字面量时，
+# `\t`、`\v` 这类反斜杠序列会被 Python 静默转义，路径就对不上磁盘了
+os.environ['weight_root'] = sys.argv[1]
+os.environ['index_root'] = sys.argv[2]
+os.environ['rmvpe_root'] = os.path.join(sys.argv[3], 'assets', 'rmvpe')
+os.environ['hubert_path'] = os.path.join(sys.argv[3], 'assets', 'hubert', 'vec-768-layer-12.onnx')
 
 try:
     emit_progress("加载声音转换模型(PyTorch)...")
 
-    model_path = os.path.join(r'{}', '{}')
+    model_path = os.path.join(sys.argv[1], sys.argv[4])
     from infer.modules.vc.vc_pytorch import get_vc_pytorch
     vc = get_vc_pytorch(model_path)
 
-    _index_path = r'{}'
+    _index_path = sys.argv[5]
     sys.stderr.write("[INFER_INDEX] index_path=%s exists=%s\n" % (
         _index_path, os.path.exists(_index_path) if _index_path else False))
     if _index_path and os.path.exists(_index_path):
@@ -294,15 +296,15 @@ try:
     t_start = time.time()
     emit_progress("声音转换中...")
     info, opt = vc.convert(
-        r'{}', {}, '{}', _index_path, {},
-        {}, {}, {}, {}, 0
+        sys.argv[6], int(sys.argv[7]), sys.argv[8], _index_path, float(sys.argv[9]),
+        int(sys.argv[10]), int(sys.argv[11]), float(sys.argv[12]), float(sys.argv[13]), 0
     )
     t_elapsed = time.time() - t_start
 
     emit_progress("转换完成，保存音频...")
 
     if opt is not None and opt[1] is not None:
-        output_path = r'{}'
+        output_path = sys.argv[14]
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         sf.write(output_path, opt[1], opt[0]) if sf is not None else sf_wav.write(output_path, opt[0], opt[1])
         result = {{'ok': True, 'message': f"转换完成({{t_elapsed:.1f}}s)\\n{{info}}", 'output_path': output_path}}
@@ -316,26 +318,33 @@ except Exception as e:
 emit_progress("完成")
 sys.stdout.write(json.dumps(result) + "\n")
 sys.stdout.flush()
-"#,
-        weight_root,                 // weight_root = os.environ['weight_root']
-        index_root_str,              // index_root env
-        data_dir.display(),
-        data_dir.display(),
-        weight_root,                 // model_path dir (weight_root to match how get_vc resolves)
-        model_file2,
-        index_file.as_ref().map(|p| p.to_string_lossy()).unwrap_or(std::borrow::Cow::Borrowed("")),
-        request.source_path,
-        request.transpose,
-        request.f0_method,
-        request.index_rate,
-        request.filter_radius,
-        request.resample_sr,
-        request.rms_mix_rate,
-        request.protect,
-        output_path.display()
-    );
+"#);
 
-    let mut cmd = executor.build_command("-c", vec![python_code], 0); // foreground
+    let index_path_str = index_file
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut cmd = executor.build_command(
+        "-c",
+        vec![
+            python_code,
+            weight_root.clone(),
+            index_root_str,
+            data_dir.to_string_lossy().to_string(),
+            model_file2.to_string(),
+            index_path_str,
+            request.source_path.clone(),
+            request.transpose.to_string(),
+            request.f0_method.clone(),
+            request.index_rate.to_string(),
+            request.filter_radius.to_string(),
+            request.resample_sr.to_string(),
+            request.rms_mix_rate.to_string(),
+            request.protect.to_string(),
+            output_path.to_string_lossy().to_string(),
+        ],
+        0,
+    ); // foreground
 
     let stderr_path = std::env::temp_dir().join(format!("rvc_stderr_{}.txt", std::process::id()));
     let stderr_file = std::fs::File::create(&stderr_path)

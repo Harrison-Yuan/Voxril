@@ -1635,11 +1635,13 @@ pub async fn train_index(
         }
     }
 
+    // 路径经 argv 传入：Windows 路径嵌进 Python 字符串字面量时，`\t`、`\v` 这类
+    // 序列会被静默转义成控制字符，磁盘上存在的 3_feature768 会被误判成"未提取特征"
     let python_code = format!(
         r#"
-import json, os, faiss, numpy as np, struct
+import json, os, sys, faiss, numpy as np, struct
 
-exp_dir = '{}'
+exp_dir = sys.argv[1]
 feature_dir = os.path.join(exp_dir, '3_feature768')
 if not os.path.exists(feature_dir):
     print(json.dumps({{'ok': False, 'message': '请先进行特征提取!\\n检查路径: %s' % feature_dir}}))
@@ -1697,12 +1699,10 @@ with open(index_path + '.ivf.bin', 'wb') as f2:
             ids = faiss.rev_swig_ptr(ids_ptr, nv).astype('<u4')
             f2.write(ids.tobytes())
 print(json.dumps({{'ok': True, 'message': '成功构建索引 (含 IVF 缓存)'}}))
-"#,
-        exp_path.to_string_lossy()
-    );
+"#);
 
     let result = match executor
-        .run_script("-c", vec![python_code])
+        .run_script("-c", vec![python_code, exp_path.to_string_lossy().to_string()])
         .await
     {
         Ok(result) => result,
@@ -1761,9 +1761,9 @@ pub async fn build_index_cache(
 
     let python_code = format!(
         r#"
-import faiss, numpy as np, os, struct
+import faiss, numpy as np, os, sys, struct
 
-idx_path = r'{}'
+idx_path = sys.argv[1]
 idx = faiss.read_index(idx_path)
 try:
     idx.make_direct_map()
@@ -1789,12 +1789,10 @@ with open(idx_path + '.ivf.bin', 'wb') as f:
             ids = faiss.rev_swig_ptr(ids_ptr, nv).astype('<u4')
             f.write(ids.tobytes())
 print(f"[DONE] IVF 缓存生成成功: {{npy.shape[0]}} vecs x {{d}}, {{ncent}} centroids")
-"#,
-        index_path
-    );
+"#);
 
     let result = executor
-        .run_script("-c", vec![python_code])
+        .run_script("-c", vec![python_code, index_path.clone()])
         .await
         .map_err(|e| format!("索引缓存生成失败: {}", e))?;
 

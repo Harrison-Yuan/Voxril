@@ -760,25 +760,25 @@ pub async fn export_pth_to_onnx(
     let project_root = state.project_root.clone();
     let data_dir = state.data_dir.clone();
 
-    let python_code = format!(
-        r#"
+    // 路径经 argv 传入；export_onnx 内部会改写 sys.argv，先落到局部变量
+    let python_code = r#"
 import sys, os
-os.environ['HUBERT_MODEL_PATH'] = r'{}/assets/hubert/vec-768-layer-12.onnx'
+_data_dir, _root, _src, _out = sys.argv[1:5]
+os.environ['HUBERT_MODEL_PATH'] = os.path.join(_data_dir, 'assets', 'hubert', 'vec-768-layer-12.onnx')
 sys.argv = ['export']
-sys.path.insert(0, r'{}')
+sys.path.insert(0, _root)
 from infer.modules.onnx.export import export_onnx
-export_onnx(r'{}', r'{}')
+export_onnx(_src, _out)
 print("[DONE] 导出完成")
-"#,
-        data_dir.to_string_lossy(),
-        project_root.to_string_lossy(),
-        source_path,
-        output_path
-    );
+"#;
 
     let output = crate::platform::quiet_command(&python_cmd.to_string_lossy())
         .arg("-c")
-        .arg(&python_code)
+        .arg(python_code)
+        .arg(data_dir.to_string_lossy().as_ref())
+        .arg(project_root.to_string_lossy().as_ref())
+        .arg(&source_path)
+        .arg(&output_path)
         .current_dir(&project_root)
         .output()
         .map_err(|e| format!("执行导出脚本失败: {}", e))?;
