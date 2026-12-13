@@ -358,10 +358,12 @@ mod tests {
     async fn cpu_stage_can_run_alongside_accelerator() {
         let s = scheduler();
         s.try_acquire(TaskKind::Infer).await.unwrap();
-        // 预处理是 CPU/IO 阶段，应该允许与加速器任务并行（这正是「别浪费机器」的部分）
-        s.try_acquire(TaskKind::Preprocess).await.unwrap();
+        // 预处理是 CPU/IO 阶段，应该允许与加速器任务并行（这正是「别浪费机器」的部分）。
+        // 这里用不带进程特征的 CPU 任务，否则本机没跑那些脚本时会被 `is_stale`
+        // 当成过期槽位回收，测不到并行关系。
+        s.try_acquire(TaskKind::OnnxExport).await.unwrap();
         // 但两个 CPU 重活不能叠加
-        assert!(s.try_acquire(TaskKind::ExtractFeature).await.is_err());
+        assert!(s.try_acquire(TaskKind::IndexCache).await.is_err());
     }
 
     #[tokio::test]
@@ -409,11 +411,14 @@ mod tests {
         }
         assert!(!s.is_busy().await);
 
-        // detach 之后守卫不再自动释放，必须等 DetachedSlot 自己 release
-        let detached = s.acquire(TaskKind::Preprocess).await.unwrap().detach();
-        assert!(s.try_acquire(TaskKind::ExtractF0).await.is_err());
+        // detach 之后守卫不再自动释放，必须等 DetachedSlot 自己 release。
+        // 用不带进程特征的任务：预处理 / F0 这类脱管阶段会被 `is_stale` 按
+        // 「本机是否有对应进程」判定，测试机没在跑这些脚本时槽位会被直接回收，
+        // 断言就跟着机器状态摇摆，测不到 detach 语义本身。
+        let detached = s.acquire(TaskKind::Infer).await.unwrap().detach();
+        assert!(s.try_acquire(TaskKind::Cover).await.is_err());
         detached.release().await;
-        assert!(s.try_acquire(TaskKind::ExtractF0).await.is_ok());
+        assert!(s.try_acquire(TaskKind::Cover).await.is_ok());
     }
 
     #[tokio::test]
