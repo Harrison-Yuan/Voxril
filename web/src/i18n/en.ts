@@ -341,6 +341,7 @@ const en = {
   'datadir.migrate_confirm_title': 'Migrate data folder',
   'datadir.migrate_confirm_desc': 'Existing Python environment and base models will be copied to the new folder. This can be several GB — keep the app open. The old folder is cleaned up right after copying; restart to apply.',
   'datadir.migrate_done': 'Migration complete',
+  'datadir.migrate_same': 'This is already the current data folder — nothing to migrate.',
   'datadir.migrate_failed': 'Migration failed',
   'datadir.migrate_note': 'Migration copies existing data and removes the old folder immediately (locked leftovers are retried on next launch); restart to apply.',
   'datadir.migrate_restart_hint': 'Restart to use the new data folder.',

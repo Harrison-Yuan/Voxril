@@ -349,6 +349,7 @@ const zh = {
   'datadir.migrate_confirm_title': '迁移数据目录',
   'datadir.migrate_confirm_desc': '会将现有 Python 环境与基础模型复制到新目录，数据较大（数 GB），期间请保持应用开启。完成后立即清理旧目录，重启生效。',
   'datadir.migrate_done': '迁移完成',
+  'datadir.migrate_same': '当前数据目录就是这个目录，无需迁移。',
   'datadir.migrate_failed': '迁移失败',
   'datadir.migrate_note': '迁移会复制已有环境与模型并立即清理旧目录（个别被占用的文件会在下次启动时补删）；完成后重启生效。',
   'datadir.migrate_restart_hint': '需要重启才能使用新的数据目录。',

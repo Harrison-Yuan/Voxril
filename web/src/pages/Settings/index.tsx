@@ -168,6 +168,12 @@ export default function SettingsPage() {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const dir = await open({ directory: true, multiple: false, title: t('datadir.pick_title'), defaultPath: dataDir.path })
     if (!dir || typeof dir !== 'string') return
+    // 选中的就是当前目录：无事可做，不该看到"复制数 GB"的迁移确认。
+    // 符号链接等变体由后端 paths_equal 兜底短路
+    if (dir.replace(/[\\/]+$/, '') === dataDir.path.replace(/[\\/]+$/, '')) {
+      message.info(t('datadir.migrate_same'))
+      return
+    }
 
     Modal.confirm({
       title: t('datadir.migrate_confirm_title'),

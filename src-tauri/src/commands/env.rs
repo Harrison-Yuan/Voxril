@@ -464,8 +464,10 @@ pub async fn migrate_data_dir(
 
     let source_abs = crate::platform::normalize_path(&source);
     let target_abs = crate::platform::normalize_path(&raw_target);
-    if source_abs == target_abs {
-        return Err("目标目录与当前数据目录相同".to_string());
+    if crate::platform::paths_equal(&source_abs, &target_abs) {
+        // 选中的就是正在用的目录：无事可做。不能当错误弹红——用户只是确认了一下位置，
+        // 更绝不能走复制流程（先复制再清空旧目录，等于对同一块盘自己下手）
+        return Ok("所选目录就是当前数据目录，无需迁移".to_string());
     }
     if target_abs.starts_with(&source_abs) || source_abs.starts_with(&target_abs) {
         return Err("目标目录不能位于当前数据目录内部（或反之）".to_string());
