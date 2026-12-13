@@ -24,6 +24,7 @@ web/node_modules/
 .pnpm-store/
 *.tsbuildinfo
 web/dist/
+apps/*/web/dist/
 
 # 官网（本地维护，不入库）
 /site/
@@ -31,6 +32,10 @@ web/dist/
 # Tauri
 target/
 src-tauri/target/
+
+# 共享 crate 是 lib，最终由各 app（src-tauri / apps/*）的 Cargo.lock 统一锁版本，
+# 单独构建时产生的 lock 不入库，避免多份 lock 漂移
+/crates/*/Cargo.lock
 
 # IDE
 .vscode/

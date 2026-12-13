@@ -7,17 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
-/// 直播引擎生命周期阶段。
-///
-/// 配合 `live_singing_stop` 确保 start/stop 在任意阶段都能收敛：
-/// `Idle → Starting → Running → Stopping → Idle`
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LivePhase {
-    Idle,
-    Starting,
-    Running,
-    Stopping,
-}
+/// 直播引擎生命周期阶段（定义在共享内核，配音产品将来也要复用任务调度）。
+pub use voxril_core::LivePhase;
 
 /// 工作区目录名：固定位于数据目录之下，与 Python 环境、基础模型共用同一个总文件夹。
 const WORKSPACE_DIR_NAME: &str = "workspace";

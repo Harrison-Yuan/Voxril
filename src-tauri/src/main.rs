@@ -1,27 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio_engine;
-mod cleanup;
 mod commands;
-mod database;
-mod decode_audio;
-mod download_settings;
 #[cfg(target_os = "macos")]
 mod dock_menu;
 mod events;
 mod gpu;
 mod model_download;
 mod os_integration;
-mod platform;
-mod process_killer;
-mod python;
 mod recorder;
-mod resources;
-mod run_manifest;
 mod state;
-mod task_scheduler;
-mod utils;
-mod workspace_layout;
+
+// 共享内核：业务逻辑已抽到 voxril-core（零 tauri 依赖），这里以 re-export 的方式
+// 引入，使原有 `crate::workspace_layout` / `crate::run_manifest` 等路径保持可用。
+// 新增代码请直接写 `voxril_core::xxx`，不要在这里加 `mod`。
+pub(crate) use voxril_core::{
+    cleanup, database, decode_audio, download_settings, platform, process_killer, python,
+    resources, run_manifest, task_scheduler, utils, workspace_layout,
+};
 
 use state::AppState;
 use std::fs::File;

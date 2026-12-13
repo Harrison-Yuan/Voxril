@@ -22,9 +22,20 @@
 //! `ModelDownloader::gate`）。把它们塞进 `CpuHeavy` 只会在训练预处理期间误拒
 //! 用户的正常操作，拿不到任何保护收益。
 
-use crate::state::LivePhase;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
+
+/// 直播引擎生命周期阶段。
+///
+/// 配合 `live_singing_stop` 确保 start/stop 在任意阶段都能收敛：
+/// `Idle → Starting → Running → Stopping → Idle`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LivePhase {
+    Idle,
+    Starting,
+    Running,
+    Stopping,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskKind {

@@ -5673,8 +5673,42 @@ dependencies = [
  "tokio",
  "tokio-rusqlite",
  "uuid",
+ "voxril-core",
+ "voxril-media",
  "walkdir",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "voxril-core"
+version = "0.4.11"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs 5.0.1",
+ "libc",
+ "log",
+ "num_cpus",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rusqlite",
+ "uuid",
+ "walkdir",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "voxril-media"
+version = "0.4.11"
+dependencies = [
+ "anyhow",
+ "log",
+ "regex",
+ "serde",
+ "voxril-core",
 ]
 
 [[package]]

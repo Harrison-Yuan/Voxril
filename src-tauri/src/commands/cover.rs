@@ -66,7 +66,7 @@ impl Default for CoverParams {
             rms_mix_rate: default_rms_mix_rate(),
             protect: default_protect(),
             // 0 dB = 还原分离时原曲的人声/伴奏比例。历史默认是 +6，实测会把削顶
-            // 样本从 0.006% 放大到 0.834%（人声破音），详见 infer::merge_filter。
+            // 样本从 0.006% 放大到 0.834%（人声破音），详见 voxril_media::mix::mix_filter。
             vocal_gain: 0.0,
         }
     }

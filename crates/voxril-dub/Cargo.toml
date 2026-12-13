@@ -1,0 +1,15 @@
+[package]
+name = "voxril-dub"
+version = "0.4.11"
+description = "Voxril dubbing domain model: projects, segments, role bindings, subtitle import"
+authors = ["RVC Team"]
+license = "PolyForm-Noncommercial-1.0.0"
+edition = "2021"
+
+# 配音产品的领域模型。与训练批次（run.json）完全分离：二者生命周期不同，
+# 混在一起会让两边的真源都变得不可靠。本 crate 同样零 tauri 依赖。
+[dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }

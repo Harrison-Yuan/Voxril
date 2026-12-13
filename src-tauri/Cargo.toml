@@ -24,6 +24,10 @@ path = "src/bin/export_stft.rs"
 tauri-build = { version = "2.0.0", features = [] }
 
 [dependencies]
+# 共享内核（零 tauri 依赖），后续配音产品以同一 path 依赖复用
+voxril-core = { path = "../crates/voxril-core" }
+# 媒体层：混音等 ffmpeg 原语的唯一真源，壳层不得再自行拼装 filter
+voxril-media = { path = "../crates/voxril-media" }
 tauri = { version = "2.0.0", features = ["protocol-asset", "macos-private-api"] }
 tauri-plugin-dialog = "2.0.0"
 tauri-plugin-fs = "2.0.0"
