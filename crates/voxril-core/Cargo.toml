@@ -6,8 +6,8 @@ authors = ["RVC Team"]
 license = "PolyForm-Noncommercial-1.0.0"
 edition = "2021"
 
-# 本 crate 必须保持零 tauri 依赖：它是 Voxril（创作向）与后续配音产品（生产向）
-# 共用的内核，任何 GUI/框架相关逻辑都留在各自的 app 壳层。
+# 本 crate 必须保持零 tauri 依赖：GUI/框架相关逻辑一律留在 app 壳层，
+# 内核只做可独立测试的领域能力。
 [dependencies]
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }

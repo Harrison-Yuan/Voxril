@@ -1,5 +1,5 @@
-//! 混音：人声 + 伴奏。本模块是混音参数与 ffmpeg 调用的唯一真源
-//! （Voxril 的一键翻唱与配音产品共用），壳层不得再自行拼装 filter。
+//! 混音：人声 + 伴奏。本模块是混音参数与 ffmpeg 调用的唯一真源，
+//! 壳层不得再自行拼装 filter。
 
 use crate::ffmpeg::Ffmpeg;
 use anyhow::Result;
