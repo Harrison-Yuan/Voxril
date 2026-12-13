@@ -663,16 +663,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "voxril-dub"
-version = "0.4.11"
-dependencies = [
- "anyhow",
- "chrono",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "voxril-media"
 version = "0.4.11"
 dependencies = [

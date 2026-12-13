@@ -55,4 +55,7 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - run: cargo test
+        # 内核（crates/voxril-core + voxril-media）被 Voxril 与 Voxril-Dub 两个产品共用，
+        # 它的测试必须由本仓 CI 守住，否则一次内核改动会同时污染两条产品线
       - run: cargo check --manifest-path src-tauri/Cargo.toml
