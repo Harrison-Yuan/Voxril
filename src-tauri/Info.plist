@@ -4,5 +4,11 @@
 <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>Voxril 需要访问麦克风以进行实时 AI 变声</string>
+    <!-- macOS 15 起，访问外置/可移动卷是独立权限：不声明用途，文件选择器会把
+         外置卷下的目录直接置灰，用户连授权的机会都没有（数据目录放移动硬盘必选）。 -->
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Voxril 需要访问外置磁盘，以便把 Python 环境、声音模型、训练素材和成品保存在你选择的移动硬盘上。</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Voxril 需要访问网络磁盘，以便把声音模型与训练产物保存在你选择的共享目录中。</string>
 </dict>
 </plist>

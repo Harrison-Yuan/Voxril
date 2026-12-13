@@ -58,7 +58,16 @@ export default function DataDirSetup() {
         defaultPath: path,
       })
       if (!dir || typeof dir !== 'string') return
-      setPicked({ path: dir, free: await envApi.getDirFreeSpace(dir) })
+      // 选中即写探测：首次访问外置卷会当场触发系统授权弹窗，
+      // 用户在选目录的下一步就能点「允许」，而不是开始安装时才失败
+      const probed = await envApi.probeDataDir(dir)
+      setPicked({ path: dir, free: probed.free_bytes })
+      if (!probed.writable) {
+        message.warning(
+          probed.needs_authorization ? t('datadir.pick_denied') : probed.access_detail,
+          6,
+        )
+      }
     } catch (e: unknown) {
       const detail = e instanceof Error ? e.message : String(e)
       message.error(`${t('datadir.save_failed')}: ${detail}`)

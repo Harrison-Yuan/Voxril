@@ -3,7 +3,7 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::AppState;
 
@@ -32,8 +32,16 @@ pub async fn get_env_status(state: State<'_, AppState>) -> Result<EnvStatus, Str
 pub struct DataDirStatus {
     /// 当前解析出的数据目录（Python 环境、基础模型、配置）
     pub path: String,
-    /// 是否可写；不可写时前端引导用户另选目录
+    /// 是否可写；不可写时前端引导用户处理
     pub writable: bool,
+    /// 不可写的具体成因：`writable` / `denied` / `unauthorized` / `read_only` /
+    /// `missing` / `full` / `other`。界面据此决定是「放行后重试」还是「换目录」，
+    /// 而不是把所有情况都当成同一个「请换目录」。
+    pub access: String,
+    /// 成因的可读描述（中文短句，可直接展示）
+    pub access_detail: String,
+    /// 这个位置是否需要系统授权（macOS 外置卷）：true 时给「重试」而不是「换目录」
+    pub needs_authorization: bool,
     /// 用户是否已明确确认过位置（选过或迁移过）
     pub confirmed: bool,
     /// 目录里是否已有环境与模型（升级用户）
@@ -44,19 +52,86 @@ pub struct DataDirStatus {
     pub recommended_bytes: u64,
 }
 
-#[tauri::command]
-pub async fn get_data_dir_status(state: State<'_, AppState>) -> Result<DataDirStatus, String> {
-    let path = state.data_dir.clone();
-    let has_data = crate::platform::data_dir_has_payload(&path);
+fn build_data_dir_status(path: &Path) -> DataDirStatus {
+    let has_data = crate::platform::data_dir_has_payload(path);
     let confirmed = crate::platform::saved_data_dir().is_some();
-    Ok(DataDirStatus {
-        free_bytes: crate::platform::volume_available_bytes(&path),
+    let access = crate::platform::probe_dir_access(path);
+    DataDirStatus {
+        free_bytes: crate::platform::volume_available_bytes(path),
         recommended_bytes: crate::platform::DATA_DIR_RECOMMENDED_BYTES,
-        writable: crate::platform::data_dir_writable(&path),
+        writable: access == crate::platform::DirAccess::Writable,
+        access: access.as_str().to_string(),
+        access_detail: access.message().to_string(),
+        needs_authorization: access.needs_authorization(),
         confirmed,
         has_data,
         path: path.to_string_lossy().to_string(),
-    })
+    }
+}
+
+#[tauri::command]
+pub async fn get_data_dir_status(state: State<'_, AppState>) -> Result<DataDirStatus, String> {
+    Ok(build_data_dir_status(&state.data_dir))
+}
+
+/// 选目录后立即做一次写探测（不保存任何指针）。
+///
+/// macOS 对可移动卷的授权弹窗在**应用第一次真正读写该卷时**由系统当场弹出，
+/// 应用无法替用户点「允许」，但可以让弹窗出现在正确的时刻：
+/// 用户刚选完外置目录就探测，系统随即询问，授权在选目录的当下一步内完成，
+/// 而不是等到点「开始」甚至启动失败后才知道没权限。
+/// 探测放到阻塞线程：系统窗口会卡住这次调用，直到用户点「允许」或「不允许」。
+#[tauri::command]
+pub async fn probe_data_dir(path: String) -> Result<DataDirStatus, String> {
+    let dir = PathBuf::from(path.trim());
+    if dir.as_os_str().is_empty() || !dir.is_absolute() {
+        return Err("目录不能为空".to_string());
+    }
+    let probe_dir = dir.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::platform::probe_dir_access(&probe_dir))
+        .await
+        .map_err(|e| format!("目录探测异常: {e}"))?;
+    Ok(build_data_dir_status(&dir))
+}
+
+/// 主动请求外置卷授权（macOS）。
+///
+/// TCC 不允许应用自行授予权限，用户点过「不允许」之后系统也不会再弹窗。
+/// 能做的只有：清掉本应用在「可移动卷」这一项上的决定（`tccutil reset`），
+/// 再真实访问一次数据目录，让系统重新弹出授权窗口。
+/// 只重置本应用的这一项服务，不影响其它权限与其它应用。
+///
+/// 返回重置后的最新状态：可写即授权成功；否则多半是用户还没在弹窗里做选择。
+#[tauri::command]
+pub async fn request_removable_access(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DataDirStatus, String> {
+    let dir = state.data_dir.clone();
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = app.config().identifier.clone();
+        match std::process::Command::new("/usr/bin/tccutil")
+            .args(["reset", "SystemPolicyRemovableVolumes", &bundle])
+            .output()
+        {
+            Ok(out) => log::info!(
+                "[数据目录] 重置可移动卷授权决定 {}: {}",
+                bundle,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => log::warn!("[数据目录] 调用 tccutil 失败: {e}"),
+        }
+    }
+    let _ = &app;
+
+    // 访问动作放到阻塞线程：系统授权窗口会卡住这次调用，直到用户点「允许」或「不允许」
+    let probe_dir = dir.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::platform::probe_dir_access(&probe_dir))
+        .await
+        .map_err(|e| format!("授权检查异常: {e}"))?;
+
+    Ok(build_data_dir_status(&dir))
 }
 
 /// 首启向导：用户改选目录后即时查询该卷剩余空间，确认前就能看到够不够放。
@@ -67,6 +142,25 @@ pub async fn get_dir_free_space(path: String) -> Result<Option<u64>, String> {
         return Err("目录不能为空".to_string());
     }
     Ok(crate::platform::volume_available_bytes(&dir))
+}
+
+/// 打开系统的隐私设置页，让用户给外置卷授权（仅 macOS 有意义）。
+///
+/// 授权缺失时连文件选择器里的外置卷都会置灰，只给「重试」用户无从下手；
+/// 直接送到「隐私与安全性 → 文件与文件夹 → 可移动卷」，比让他自己翻菜单快得多。
+#[tauri::command]
+pub async fn open_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::platform::open_path(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_RemovableVolume",
+        )
+        .map_err(|e| format!("打开系统设置失败: {}", e))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("当前系统无需授权此位置".to_string())
+    }
 }
 
 /// 首启确认数据目录。返回值表示是否需要重启才能生效：
@@ -88,8 +182,19 @@ pub async fn confirm_data_dir(
     {
         return Err("数据目录不能位于当前目录内部（或包含它）".to_string());
     }
-    if !crate::platform::data_dir_writable(&raw) {
-        return Err("该目录不可写，请换一个有写入权限的目录".to_string());
+
+    let access = crate::platform::probe_dir_access(&raw);
+    if access != crate::platform::DirAccess::Writable {
+        // 用户确认的就是正在用的目录、且里面已经有环境与模型：不要拦。
+        // 此时不可写往往只是系统还没放行外置卷（macOS TCC），数据完好无损；
+        // 拦下来会把人逼去空目录重下几 GB，还会让他以为原有数据丢了。
+        // 放行是安全的：启动流程在不可写时不会去安装环境（见 main.rs 的门控）。
+        let same_dir = crate::platform::paths_equal(&current, &chosen);
+        if same_dir && crate::platform::data_dir_has_payload(&raw) {
+            let _ = state.env_setup_gate.send(true);
+            return Ok(false);
+        }
+        return Err(access.message().to_string());
     }
     crate::platform::mark_data_dir(&raw);
     crate::platform::save_data_dir(&raw).map_err(|e| format!("保存数据目录失败: {}", e))?;
@@ -108,8 +213,11 @@ pub async fn set_data_dir(path: String) -> Result<(), String> {
     if dir.as_os_str().is_empty() {
         return Err("数据目录不能为空".to_string());
     }
-    if !crate::platform::data_dir_writable(&dir) {
-        return Err("该目录不可写，请换一个有写入权限的目录".to_string());
+    let access = crate::platform::probe_dir_access(&dir);
+    if access != crate::platform::DirAccess::Writable {
+        // 换目录是用户的主动动作，必须真的能写才算数；但错误要说清成因，
+        // 别把「系统没放行外置卷」笼统报成「不可写」
+        return Err(access.message().to_string());
     }
     crate::platform::mark_data_dir(&dir);
     crate::platform::save_data_dir(&dir).map_err(|e| format!("保存数据目录失败: {}", e))
@@ -380,8 +488,12 @@ pub async fn migrate_data_dir(
             return Err("目标目录不是空目录，请新建一个空文件夹再迁移".to_string());
         }
     }
-    if !crate::platform::data_dir_writable(&raw_target) {
-        return Err("目标目录不可写，请换一个目录".to_string());
+    let target_access = crate::platform::probe_dir_access(&raw_target);
+    if target_access != crate::platform::DirAccess::Writable {
+        return Err(format!(
+            "目标目录不可用：{}",
+            target_access.message()
+        ));
     }
 
     let app_handle = app.clone();

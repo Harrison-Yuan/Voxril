@@ -511,19 +511,137 @@ pub fn volume_available_bytes(path: &Path) -> Option<u64> {
     }
 }
 
-/// 数据目录是否可读写：不存在则尝试创建，再写入并删除一个探针文件。
+/// 数据目录写入探测的结果。
+///
+/// 只返回 `bool` 会把成因完全不同的故障压成同一句「请换一个目录」：
+/// 系统策略拦截（macOS 外置卷授权）时，目录里的 venv 与基础模型**完好无损**，
+/// 正确动作是放行后重试；只有权限位不足或只读卷才真的需要换目录。
+/// 混为一谈会把用户推去一个空目录重下几 GB 环境，同时让他以为数据丢了。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirAccess {
+    /// 可读写
+    Writable,
+    /// 权限位/属主确实不足（POSIX 判定）：改权限或换目录
+    Denied,
+    /// 系统策略拦截（macOS TCC 授权、外部沙箱）：POSIX 明明可写却被拒。
+    /// 放行即可继续，别换目录
+    Unauthorized,
+    /// 卷只读（EROFS）：例如 NTFS 移动盘在 macOS 上默认不支持写入
+    ReadOnly,
+    /// 路径不存在且建不出来（ENOENT）：磁盘未挂载或被拔掉
+    Missing,
+    /// 磁盘满（ENOSPC）
+    Full,
+    /// 其它错误
+    Other,
+}
+
+impl DirAccess {
+    /// 是否属于「目录本身没问题，放行后重试就能继续」
+    pub fn needs_authorization(self) -> bool {
+        matches!(self, DirAccess::Unauthorized)
+    }
+
+    /// 序列化给前端的稳定标识
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DirAccess::Writable => "writable",
+            DirAccess::Denied => "denied",
+            DirAccess::Unauthorized => "unauthorized",
+            DirAccess::ReadOnly => "read_only",
+            DirAccess::Missing => "missing",
+            DirAccess::Full => "full",
+            DirAccess::Other => "other",
+        }
+    }
+
+    /// 面向用户的成因描述，替代生硬的 errno
+    pub fn message(self) -> &'static str {
+        match self {
+            DirAccess::Writable => "",
+            DirAccess::Denied => "该目录没有写入权限，请修改权限或换一个目录",
+            DirAccess::Unauthorized => "系统还没有允许 Voxril 访问这个位置",
+            DirAccess::ReadOnly => "该磁盘是只读的（macOS 无法写入 NTFS 格式磁盘）",
+            DirAccess::Missing => "找不到该目录，可能磁盘未挂载或已被拔掉",
+            DirAccess::Full => "该磁盘空间已满，请清理后重试",
+            DirAccess::Other => "该目录不可写",
+        }
+    }
+}
+
+/// 建目录 + 写探针 + 删探针，判定可用性并保留失败成因。
 /// 成功后补写标记文件，方便日后识别「这是我们自己的数据目录」。
-pub fn data_dir_writable(dir: &Path) -> bool {
-    if std::fs::create_dir_all(dir).is_err() {
-        return false;
+pub fn probe_dir_access(dir: &Path) -> DirAccess {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return classify_io_error(dir, &e);
     }
     let probe = dir.join(".write-test");
-    let ok = std::fs::write(&probe, b"voxril").is_ok();
-    let _ = std::fs::remove_file(&probe);
-    if ok {
-        mark_data_dir(dir);
+    match std::fs::write(&probe, b"voxril") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            mark_data_dir(dir);
+            DirAccess::Writable
+        }
+        Err(e) => classify_io_error(dir, &e),
     }
-    ok
+}
+
+/// 权限类错误必须再分一层，光看 errno 会误判：
+/// macOS 的 TCC 拦截通常报 EPERM(1)，但部分系统版本与沙箱环境报的是 EACCES(13)——
+/// 和真正的「权限位不足」撞在同一个码上。可靠的判别法是拿目录自身的 POSIX
+/// 权限对照当前进程：属主可写却仍被拒，说明拦下来的是外部策略（授权/沙箱），
+/// 告诉用户「修改权限或换目录」就是把人往错的方向引。
+/// Windows 没有对应的策略拦截，权限位不足就是最终结论。
+fn classify_io_error(dir: &Path, e: &std::io::Error) -> DirAccess {
+    match e.raw_os_error() {
+        Some(2) => return DirAccess::Missing,
+        Some(28) => return DirAccess::Full,
+        Some(30) => return DirAccess::ReadOnly,
+        Some(1) => return DirAccess::Unauthorized,
+        _ => {}
+    }
+    if e.raw_os_error() == Some(13) || e.kind() == std::io::ErrorKind::PermissionDenied {
+        return if posix_allows_write(dir) {
+            DirAccess::Unauthorized
+        } else {
+            DirAccess::Denied
+        };
+    }
+    match e.kind() {
+        std::io::ErrorKind::NotFound => DirAccess::Missing,
+        _ => DirAccess::Other,
+    }
+}
+
+/// POSIX 属主/模式位是否允许当前进程写该目录。取不到元数据时按「不允许」处理。
+#[cfg(target_os = "macos")]
+fn posix_allows_write(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    match std::fs::metadata(dir) {
+        Ok(md) => {
+            let mode = md.permissions().mode();
+            let uid = unsafe { libc::getuid() };
+            let gid = unsafe { libc::getgid() };
+            if md.uid() == uid {
+                mode & 0o200 != 0
+            } else if md.gid() == gid {
+                mode & 0o020 != 0
+            } else {
+                mode & 0o002 != 0
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn posix_allows_write(_dir: &Path) -> bool {
+    false
+}
+
+/// 数据目录是否可读写：只关心结果的调用方用它。
+pub fn data_dir_writable(dir: &Path) -> bool {
+    probe_dir_access(dir) == DirAccess::Writable
 }
 
 /// 用户自定义数据目录的指针文件。
@@ -633,4 +751,77 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     return PathBuf::from(resolved.to_string_lossy().to_lowercase());
     #[cfg(not(windows))]
     return resolved;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "voxril-diraccess-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn writable_dir_reports_writable_and_leaves_no_probe() {
+        let dir = temp_dir("ok").join("未挂载层级").join("voxril");
+        // 深层不存在也要能建出来：首启时用户选的空目录就是这种情况
+        assert_eq!(probe_dir_access(&dir), DirAccess::Writable);
+        // 探针成功后要顺手补上数据目录标记
+        assert!(dir.join(DATA_DIR_MARKER).exists());
+        // 探针文件必须删干净，否则每次启动都在用户目录里留垃圾
+        assert!(!dir.join(".write-test").exists());
+        assert!(data_dir_writable(&dir));
+        std::fs::remove_dir_all(temp_dir("ok")).ok();
+    }
+
+    #[test]
+    fn path_pointing_at_a_file_is_not_writable() {
+        let base = temp_dir("file");
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("not-a-dir.txt");
+        std::fs::write(&file, b"x").unwrap();
+        // 数据目录被用户误选成文件时，不能报可写
+        assert_ne!(probe_dir_access(&file), DirAccess::Writable);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn only_unauthorized_invites_a_retry() {
+        // 这条断言守的是产品逻辑：只有「放行即可继续」的成因才该给重试出口，
+        // 只读卷、磁盘满、路径不存在都必须换目录
+        assert!(DirAccess::Unauthorized.needs_authorization());
+        for access in [
+            DirAccess::Writable,
+            DirAccess::Denied,
+            DirAccess::ReadOnly,
+            DirAccess::Missing,
+            DirAccess::Full,
+            DirAccess::Other,
+        ] {
+            assert!(!access.needs_authorization(), "{access:?} 不该提示重试");
+            assert!(!access.as_str().is_empty());
+        }
+        assert_eq!(DirAccess::ReadOnly.as_str(), "read_only");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_unwritable_dir_reports_denied_not_unauthorized() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = temp_dir("ro");
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.join("locked");
+        std::fs::create_dir_all(&dir).unwrap();
+        // 属主自己都没有写位：这是真权限问题，不能误报成「等待授权」
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(probe_dir_access(&dir), DirAccess::Denied);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&base).ok();
+    }
 }

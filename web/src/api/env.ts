@@ -6,11 +6,27 @@ export interface EnvStatus {
   venv_ready: boolean
 }
 
+/** 数据目录不可写的成因。决定界面给「放行后重试」还是「换目录」 */
+export type DirAccess =
+  | 'writable'
+  | 'denied'
+  | 'unauthorized'
+  | 'read_only'
+  | 'missing'
+  | 'full'
+  | 'other'
+
 export interface DataDirStatus {
   /** 当前数据目录（Python 环境、基础模型、配置） */
   path: string
-  /** 是否可写；不可写时需要用户另选目录 */
+  /** 是否可写；不可写时需要用户处理 */
   writable: boolean
+  /** 不可写的具体成因 */
+  access: DirAccess
+  /** 成因的可读描述，可直接展示 */
+  access_detail: string
+  /** 是否需要先给系统授权（macOS 外置卷）：true 时主按钮是「重试」而不是「换目录」 */
+  needs_authorization: boolean
   /** 用户是否已明确确认过位置（选过或迁移过） */
   confirmed: boolean
   /** 目录里是否已有环境与模型（升级用户不再走首启引导） */
@@ -112,6 +128,27 @@ export const envApi = {
   /** 查询某个目录所在卷的剩余空间（首启向导改选目录时用） */
   async getDirFreeSpace(path: string): Promise<number | null> {
     return invoke<number | null>('get_dir_free_space', { path })
+  },
+
+  /**
+   * 选中目录后立即写探测（不保存指针）：外置卷首次访问会当场触发系统授权弹窗，
+   * 让用户在选目录的当下完成授权。阻塞到用户在系统窗口里做出选择。
+   */
+  async probeDataDir(path: string): Promise<DataDirStatus> {
+    return invoke<DataDirStatus>('probe_data_dir', { path })
+  },
+
+  /** 打开系统隐私设置页（macOS 外置卷授权入口） */
+  async openPrivacySettings(): Promise<void> {
+    await invoke('open_privacy_settings')
+  },
+
+  /**
+   * 主动请求外置卷授权：先清掉本应用「可移动卷」的旧决定，再访问一次数据目录，
+   * 让系统重新弹出授权窗口。会阻塞到用户在系统窗口里做出选择。
+   */
+  async requestRemovableAccess(): Promise<DataDirStatus> {
+    return invoke<DataDirStatus>('request_removable_access')
   },
 
   /** 把现有环境与模型复制到新目录，成功后立即清理旧目录并写入新指针，重启生效 */
