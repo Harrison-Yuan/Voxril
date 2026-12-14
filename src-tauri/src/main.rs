@@ -206,6 +206,12 @@ async fn main() {
                           });
                           // 最多等 5 秒，清理失败也不阻止窗口关闭
                           let _ = done_rx.recv_timeout(std::time::Duration::from_secs(5));
+                          // Windows/Linux：关掉主窗就该结束整个应用。Tauri 要"所有窗口都关闭"
+                          // 才退出事件循环——桌面歌词悬浮窗也是窗口，只要它开过，
+                          // 主窗关了进程还挂着（issue：Windows 关闭窗口后 voxril 进程残留）。
+                          // macOS 保留 Dock 常驻语义，不动。
+                          #[cfg(not(target_os = "macos"))]
+                          handle_clone.exit(0);
                       }
                   });
               }

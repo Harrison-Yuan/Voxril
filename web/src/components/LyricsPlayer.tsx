@@ -107,6 +107,7 @@ export default function LyricsPlayer({ connected, songs, selectedSongName }: Lyr
       const win = new WebviewWindow('desktop-lyrics', {
         url: '/desktop-lyrics',
         width: 800, height: 160, center: true,
+        minWidth: 400, minHeight: 60, resizable: false,
         alwaysOnTop: true, transparent: true, decorations: false, skipTaskbar: true,
       })
       win.once('tauri://error', () => { /* 忽略 */ })

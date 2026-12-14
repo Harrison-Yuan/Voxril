@@ -57,23 +57,6 @@
         "minHeight": 700,
         "decorations": false,
         "dragDropEnabled": true
-      },
-      {
-        "label": "desktop-lyrics",
-        "title": "Voxril \u6b4c\u8bcd",
-        "width": 800,
-        "height": 160,
-        "minWidth": 400,
-        "minHeight": 60,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "url": "/desktop-lyrics",
-        "visible": false,
-        "backgroundColor": "#00000000",
-        "dragDropEnabled": false
       }
     ],
     "security": {
