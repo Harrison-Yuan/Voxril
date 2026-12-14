@@ -53,6 +53,19 @@ else:
     _amp_autocast = autocast
     _scaler_device = "cuda"
 
+# torch.cuda.amp.GradScaler（旧 API）的首个位置参数是 init_scale 而非 device，
+# 传 "cuda" 会被 float() 转换直接崩（Windows CUDA 用户训练起不来，issue 反馈）。
+# torch.amp.GradScaler（新 API）则要求 device 首参。按签名探测，不猜版本。
+import inspect as _inspect
+
+_scaler_takes_device = "device" in _inspect.signature(GradScaler.__init__).parameters
+
+
+def _make_grad_scaler(enabled):
+    if _scaler_takes_device:
+        return GradScaler(_scaler_device, enabled=enabled)
+    return GradScaler(enabled=enabled)
+
 torch.backends.cudnn.deterministic = False
 torch.backends.cudnn.benchmark = False
 from time import sleep
@@ -509,7 +522,7 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
         optim_d, gamma=hps.train.lr_decay, last_epoch=epoch_str - 2
     )
 
-    scaler = GradScaler(_scaler_device, enabled=hps.train.fp16_run)
+    scaler = _make_grad_scaler(hps.train.fp16_run)
 
     cache = []
     for epoch in range(epoch_str, hps.total_epoch + 1):
