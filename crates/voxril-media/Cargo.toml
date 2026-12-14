@@ -1,6 +1,6 @@
 [package]
 name = "voxril-media"
-version = "0.4.12"
+version = "0.4.13"
 description = "Voxril media layer: ffmpeg probing, segment cut/remux, mixing and silence splitting"
 authors = ["RVC Team"]
 license = "PolyForm-Noncommercial-1.0.0"
