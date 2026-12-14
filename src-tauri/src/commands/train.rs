@@ -1641,7 +1641,11 @@ pub async fn train_index(
         r#"
 import json, os, sys, faiss, numpy as np, struct
 
-exp_dir = sys.argv[1]
+# 参数经 argv 传入，取完立刻还原 sys.argv（防 import 期 parse_args 的模块误炸）
+_ARGS = sys.argv[1:]
+sys.argv = sys.argv[:1]
+
+exp_dir = _ARGS[0]
 feature_dir = os.path.join(exp_dir, '3_feature768')
 if not os.path.exists(feature_dir):
     print(json.dumps({{'ok': False, 'message': '请先进行特征提取!\\n检查路径: %s' % feature_dir}}))
@@ -1763,7 +1767,11 @@ pub async fn build_index_cache(
         r#"
 import faiss, numpy as np, os, sys, struct
 
-idx_path = sys.argv[1]
+# 参数经 argv 传入，取完立刻还原 sys.argv（防 import 期 parse_args 的模块误炸）
+_ARGS = sys.argv[1:]
+sys.argv = sys.argv[:1]
+
+idx_path = _ARGS[0]
 idx = faiss.read_index(idx_path)
 try:
     idx.make_direct_map()

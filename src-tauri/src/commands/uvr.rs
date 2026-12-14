@@ -59,18 +59,21 @@ pub async fn separate_vocals(
     let python_code = format!(
         r#"
 import json, os, sys
-# 路径经 argv 传入：Windows 路径嵌进字符串字面量时反斜杠转义会被静默解释
-sys.path.insert(0, sys.argv[1])
+# 路径经 argv 传入（Windows 路径嵌进字符串字面量时反斜杠转义会被静默解释）；
+# 取完立刻还原 sys.argv，防 import 期解析 argv 的模块误炸
+_ARGS = sys.argv[1:]
+sys.argv = sys.argv[:1]
+sys.path.insert(0, _ARGS[0])
 sys.stderr.write("UVR_DEBUG_PYTHON=" + sys.executable + "\n")
 sys.stderr.flush()
 
 from infer.modules.vocal_sep_mps import separate, separate_batch
 
-input_path = sys.argv[2]
-vocal_dir = sys.argv[3]
-ins_dir = sys.argv[4]
-format = sys.argv[5]
-model_name = sys.argv[6]
+input_path = _ARGS[1]
+vocal_dir = _ARGS[2]
+ins_dir = _ARGS[3]
+format = _ARGS[4]
+model_name = _ARGS[5]
 
 os.makedirs(vocal_dir, exist_ok=True)
 os.makedirs(ins_dir, exist_ok=True)
@@ -200,13 +203,16 @@ pub(crate) async fn do_separate_vocals_streaming(
         r#"
 import json, os, sys, subprocess
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-# 路径经 argv 传入（在装依赖之前先取好，失败分支也要能回显目录）
-input_path = sys.argv[2]
-vocal_dir = sys.argv[3]
-ins_dir = sys.argv[4]
-fmt = sys.argv[5]
-model_name = sys.argv[6]
-sys.path.insert(0, sys.argv[1])
+# 路径经 argv 传入（在装依赖之前先取好，失败分支也要能回显目录）；
+# 取完立刻还原 sys.argv，防 import 期解析 argv 的模块误炸
+_ARGS = sys.argv[1:]
+sys.argv = sys.argv[:1]
+input_path = _ARGS[1]
+vocal_dir = _ARGS[2]
+ins_dir = _ARGS[3]
+fmt = _ARGS[4]
+model_name = _ARGS[5]
+sys.path.insert(0, _ARGS[0])
 sys.stderr.write("UVR_DEBUG_PYTHON=" + sys.executable + "\n")
 sys.stderr.flush()
 

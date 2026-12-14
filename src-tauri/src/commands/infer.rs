@@ -190,6 +190,12 @@ pub(crate) async fn do_convert_voice_streaming(
         r#"
 import json, os, sys, glob, signal, atexit, time
 
+# 参数经 argv 传入（sys.argv[1:] 即 _ARGS），取完立刻还原 sys.argv：
+# configs/config.py 的 Config 在类体（import 时）就 parse_args，
+# Windows 路径嵌字符串字面量又会被反斜杠转义腐蚀，两头都要避开
+_ARGS = sys.argv[1:]
+sys.argv = sys.argv[:1]
+
 # ⚠️ DMG 兼容：soundfile 可能因系统缺失 libsndfile 不可用
 try:
     import soundfile as sf
@@ -271,21 +277,19 @@ try:
 except Exception:
     pass
 
-# 路径与参数经 argv 传入（sys.argv[1..]）：Windows 路径嵌进字符串字面量时，
-# `\t`、`\v` 这类反斜杠序列会被 Python 静默转义，路径就对不上磁盘了
-os.environ['weight_root'] = sys.argv[1]
-os.environ['index_root'] = sys.argv[2]
-os.environ['rmvpe_root'] = os.path.join(sys.argv[3], 'assets', 'rmvpe')
-os.environ['hubert_path'] = os.path.join(sys.argv[3], 'assets', 'hubert', 'vec-768-layer-12.onnx')
+os.environ['weight_root'] = _ARGS[0]
+os.environ['index_root'] = _ARGS[1]
+os.environ['rmvpe_root'] = os.path.join(_ARGS[2], 'assets', 'rmvpe')
+os.environ['hubert_path'] = os.path.join(_ARGS[2], 'assets', 'hubert', 'vec-768-layer-12.onnx')
 
 try:
     emit_progress("加载声音转换模型(PyTorch)...")
 
-    model_path = os.path.join(sys.argv[1], sys.argv[4])
+    model_path = os.path.join(_ARGS[0], _ARGS[3])
     from infer.modules.vc.vc_pytorch import get_vc_pytorch
     vc = get_vc_pytorch(model_path)
 
-    _index_path = sys.argv[5]
+    _index_path = _ARGS[4]
     sys.stderr.write("[INFER_INDEX] index_path=%s exists=%s\n" % (
         _index_path, os.path.exists(_index_path) if _index_path else False))
     if _index_path and os.path.exists(_index_path):
@@ -296,15 +300,15 @@ try:
     t_start = time.time()
     emit_progress("声音转换中...")
     info, opt = vc.convert(
-        sys.argv[6], int(sys.argv[7]), sys.argv[8], _index_path, float(sys.argv[9]),
-        int(sys.argv[10]), int(sys.argv[11]), float(sys.argv[12]), float(sys.argv[13]), 0
+        _ARGS[5], int(_ARGS[6]), _ARGS[7], _index_path, float(_ARGS[8]),
+        int(_ARGS[9]), int(_ARGS[10]), float(_ARGS[11]), float(_ARGS[12]), 0
     )
     t_elapsed = time.time() - t_start
 
     emit_progress("转换完成，保存音频...")
 
     if opt is not None and opt[1] is not None:
-        output_path = sys.argv[14]
+        output_path = _ARGS[13]
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         sf.write(output_path, opt[1], opt[0]) if sf is not None else sf_wav.write(output_path, opt[0], opt[1])
         result = {{'ok': True, 'message': f"转换完成({{t_elapsed:.1f}}s)\\n{{info}}", 'output_path': output_path}}
