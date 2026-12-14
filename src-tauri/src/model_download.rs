@@ -115,29 +115,31 @@ impl ModelDownloader {
             .ok_or_else(|| "无法读取下载进程输出".to_string())?;
         let mut stderr_pipe = child.stderr.take();
         let stderr_task = tokio::spawn(async move {
-            let mut buf = String::new();
+            // 按字节读尽再 lossy：GBK 输出不能让 read_to_string 整体失败丢掉错误详情
+            let mut bytes = Vec::new();
             if let Some(mut err) = stderr_pipe.take() {
-                let _ = err.read_to_string(&mut buf).await;
+                let _ = err.read_to_end(&mut bytes).await;
             }
-            buf
+            String::from_utf8_lossy(&bytes).to_string()
         });
 
         let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
+        let mut bytes = Vec::new();
         let mut last_error = String::new();
         let mut current_model: Option<String> = None;
         loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) => break,
+            bytes.clear();
+            match reader.read_until(b'\n', &mut bytes).await {
+                Ok(0) | Err(_) => break,
                 Ok(_) => {
-                    let trimmed = line.trim();
+                    let decoded = String::from_utf8_lossy(&bytes);
+                    let trimmed = decoded.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
                     // 模型归属标记：只用于把后续日志路由到对应模型，不展示给用户
-                    if let Some(raw) = trimmed.strip_prefix("[MODEL-BEGIN]") {
-                        if let Ok(marker) = serde_json::from_str::<ModelMarker>(raw.trim()) {
+                    if let Some(marker_raw) = trimmed.strip_prefix("[MODEL-BEGIN]") {
+                        if let Ok(marker) = serde_json::from_str::<ModelMarker>(marker_raw.trim()) {
                             current_model = Some(marker.id.clone());
                             *self.active.lock().await = Some(marker);
                         }
@@ -160,7 +162,6 @@ impl ModelDownloader {
                     }
                     emit(app, event_id.clone(), current_model.clone(), message);
                 }
-                Err(_) => break,
             }
         }
 

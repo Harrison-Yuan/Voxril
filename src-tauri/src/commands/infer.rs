@@ -363,33 +363,26 @@ sys.stdout.flush()
         .ok_or_else(|| "无法获取 Python stdout".to_string())?;
 
     let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
+    // 按字节读行再 lossy 解码：任何一段非 UTF-8 输出（第三方库直写管道）
+    // 都不该中断读取，否则结尾的 JSON 结果会一起丢
+    let mut raw = Vec::new();
     let mut last_json_line = String::new();
 
     loop {
-        match reader.read_line(&mut line).await {
-            Ok(0) => break,
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw).await {
+            Ok(0) | Err(_) => break,
             Ok(_) => {
-                let trimmed = line.trim().to_string();
+                let trimmed = String::from_utf8_lossy(&raw).trim().to_string();
+                if trimmed.is_empty() {
+                    continue;
+                }
                 if trimmed.starts_with("[INFER_PROGRESS]") {
                     let payload = parse_infer_progress(&trimmed, &event_id, stage);
                     let _ = app.emit(event_name, &payload);
                 } else if trimmed.starts_with('{') {
                     last_json_line = trimmed;
                 }
-                line.clear();
-            }
-            Err(e) => {
-                let _ = app.emit(event_name, &ConvertProgressPayload {
-                    event_id: event_id.clone(),
-                    stage: stage.to_string(),
-                    kind: "log".to_string(),
-                    current: 0,
-                    total: 0,
-                    percent: 0,
-                    message: format!("stdout read error: {}", e),
-                });
-                break;
             }
         }
     }
@@ -861,14 +854,18 @@ pub async fn import_model(
 
     let stdout = child.stdout.take().ok_or("无法获取 stdout")?;
     let mut reader = tokio::io::BufReader::new(stdout);
-    let mut line = String::new();
+    let mut raw = Vec::new();
     let mut last_json_line = String::new();
 
     loop {
-        match reader.read_line(&mut line).await {
-            Ok(0) => break,
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw).await {
+            Ok(0) | Err(_) => break,
             Ok(_) => {
-                let trimmed = line.trim().to_string();
+                let trimmed = String::from_utf8_lossy(&raw).trim().to_string();
+                if trimmed.is_empty() {
+                    continue;
+                }
                 if trimmed.starts_with("[IMPORT]") {
                     let msg = trimmed.strip_prefix("[IMPORT]").unwrap_or(&trimmed).trim();
                     let _ = app.emit("model-import-progress", &ConvertProgressPayload {
@@ -883,9 +880,7 @@ pub async fn import_model(
                 } else if trimmed.starts_with('{') {
                     last_json_line = trimmed;
                 }
-                line.clear();
             }
-            Err(_) => break,
         }
     }
 

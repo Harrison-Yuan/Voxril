@@ -303,8 +303,11 @@ else:
     let stderr = child.stderr.take()
         .ok_or_else(|| "无法获取 Python stderr".to_string())?;
 
+    // 按字节读行再 lossy 解码：中文 Windows 上第三方库可能输出 GBK 字节，
+    // 按 UTF-8 String 读行会解码失败中断，把结尾的 JSON 结果一起丢掉
+    // （issue：一键翻唱报"分离完成但未获取到结果"）
     let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
+    let mut raw = Vec::new();
     let mut last_json_line = String::new();
     let mut stderr_reader = BufReader::new(stderr);
 
@@ -314,12 +317,13 @@ else:
     let stage2 = stage.to_string();
     let stderr_handle = tokio::spawn(async move {
         let mut lines = Vec::new();
-        let mut buf = String::new();
+        let mut raw = Vec::new();
         loop {
-            match stderr_reader.read_line(&mut buf).await {
+            raw.clear();
+            match stderr_reader.read_until(b'\n', &mut raw).await {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
-                    let trimmed = buf.trim().to_string();
+                    let trimmed = String::from_utf8_lossy(&raw).trim().to_string();
                     if !trimmed.is_empty() {
                         lines.push(trimmed.clone());
                         // Also forward stderr as log progress to frontend
@@ -335,7 +339,6 @@ else:
                             result: None,
                         });
                     }
-                    buf.clear();
                 }
             }
         }
@@ -343,10 +346,11 @@ else:
     });
 
     loop {
-        match reader.read_line(&mut line).await {
-            Ok(0) => break,
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw).await {
+            Ok(0) | Err(_) => break,
             Ok(_) => {
-                let trimmed = line.trim().to_string();
+                let trimmed = String::from_utf8_lossy(&raw).trim().to_string();
                 if trimmed.starts_with("[UVR_PROGRESS]") {
                     let payload = parse_uvr_progress(&trimmed, &event_id, stage);
                     let _ = app.emit(event_name, &payload);
@@ -366,21 +370,6 @@ else:
                 if trimmed.starts_with('{') {
                     last_json_line = trimmed;
                 }
-                line.clear();
-            }
-            Err(e) => {
-                let _ = app.emit(event_name, &SeparateProgressPayload {
-                    event_id: event_id.clone(),
-                    stage: stage.to_string(),
-                    kind: "log".to_string(),
-                    step: String::new(),
-                    current: 0,
-                    total: 0,
-                    percent: 0,
-                    message: format!("stdout read error: {}", e),
-                    result: None,
-                });
-                break;
             }
         }
     }

@@ -2,9 +2,9 @@
 
 # 🎙️ Voxril
 
-**Turn any song into a cover sung in your own voice — entirely offline.**
+**Cover any song in your own voice, split any track into stems, and sing live — entirely offline.**
 
-Pick a voice, pick a song, click once. Voxril splits the song, swaps the vocals for your voice and puts the track back together as a finished cover file. Everything runs on your own computer — no cloud, no account, no subscription.
+Pick a voice, pick a song, click once. Voxril splits the song, swaps the vocals for your voice and puts the track back together as a finished cover file. Only need the stems? One click saves the vocals and the instrumental as separate files. Rather sing it yourself? Live mode retunes your microphone in real time over the backing track. Everything runs on your own computer — no cloud, no account, no subscription.
 
 <p>
   <a href="https://github.com/Harrison-Yuan/Voxril/releases">
@@ -12,6 +12,9 @@ Pick a voice, pick a song, click once. Voxril splits the song, swaps the vocals 
   </a>
   <a href="https://github.com/Harrison-Yuan/Voxril/releases">
     <img src="https://img.shields.io/badge/📥_Download_for_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
+  </a>
+  <a href="https://voxril.cosvast.com/#demos">
+    <img src="https://img.shields.io/badge/🔊_Hear_the_demos-22c55e?style=for-the-badge" alt="Hear the demos">
   </a>
   <a href="#-three-steps-to-your-first-cover">
     <img src="https://img.shields.io/badge/🎬_How_to_use_in_3_steps-blue?style=for-the-badge" alt="How to use">
@@ -39,24 +42,40 @@ Pick a voice, pick a song, click once. Voxril splits the song, swaps the vocals 
 </p>
 
 ```
-🎵 a song ─▶ ✂️ split vocals / instrumental ─▶ 🔄 swap vocals for your voice ─▶ 🎚 back on the music ─▶ 🎧 your cover.wav
+🎵 a song ─▶ ✂️ split vocals / instrumental ─┬─▶ 🔄 swap vocals for your voice ─▶ 🎚 back on the music ─▶ 🎧 your cover.wav
+                                            └─▶ 🎤 sing along live, retuned in real time
 ```
 
 You don't need to understand the AI. Every screen has one obvious button, and anything you don't understand can stay at its default.
 
+### 🔊 Hear it first
+
+**[▶ Play the A/B demos →](https://voxril.cosvast.com/#demos)**
+
+One 30-second stretch of a vocal, the same performance, two target voices — loudness-matched at -16 LUFS and left unprocessed, so the only thing that changes when you switch is the timbre.
+
+| Pair | What you hear |
+|---|---|
+| Voice A | the original vocal → the same line in voice A |
+| Voice B | the original vocal → the same line in voice B |
+
+The page also carries the finished mixes with the instrumental, if you'd rather hear a complete cover than a dry vocal.
+
 ### What Voxril is
 
-Voxril is a **desktop AI voice changer and cover generator** for macOS and Windows. It runs the
-RVC v2 (Retrieval-based Voice Conversion) pipeline locally to turn a song into a cover sung in a
-voice you trained yourself. Three things define it:
+Voxril is a **desktop AI voice studio** for macOS and Windows: covers, stems and live singing in
+one app. It runs the RVC v2 (Retrieval-based Voice Conversion) pipeline locally to turn a song into
+a cover sung in a voice you trained yourself. What it does:
 
 - **One-click covers** — vocal separation → voice conversion → merge, in a single run
+- **One-click stems** — split any song into `vocals` and `instrumental` (BS-RoFormer or MDX-Net), one file or a whole folder
+- **Live singing** — sing through your mic while Voxril retunes it to the melody of the backing track in real time, with synced lyrics and a floating desktop lyric window
 - **Your own voice** — train from 10–30 minutes of clean vocals, or import an existing `G_*.pth`
-- **Fully local** — no account, no upload, no per-song fee; the only network use is the first launch
+- **Fully local** — no account, no upload, no per-song fee; only first-launch setup and optional lyric search use the network
 
 Technically it is a Tauri 2 + React 19 desktop app with a bundled CPython 3.12, PyTorch (MPS on
-Apple Silicon, CPU by default on Windows) and an output library. Open source under the
-Apache License 2.0, including commercial use.
+Apple Silicon, CPU by default on Windows), a Rust real-time audio engine for live mode, and an
+output library. Open source under the Apache License 2.0, including commercial use.
 
 ---
 
@@ -110,6 +129,41 @@ Scroll down on the same page and expand **合成作品 (Merge)** → click **合
 </details>
 
 > **Where are my files?** The workspace is the `workspace/` folder inside the data folder you confirm — same place as the Python environment and base models. It uses one four-layer layout: `inputs/` (source audio) · `work/` (intermediate results) · `outputs/draft` + `outputs/final` · `models/` (voice assets). Moving the data folder moves the workspace with it (restart required).
+
+---
+
+## ✂️ Split a song into stems
+
+Separation is its own one-click job — you don't need to make a cover to get it.
+
+Open **人声分离 (Separate)** from the **高级模式 (Advanced)** menu, pick a song (or a whole folder), choose a separation model and click **开始分离**. Each song comes out as two files: `vocals` (voice only) and `instrumental` (music only), written to the workspace in FLAC by default.
+
+The stems are the raw material for everything else: the cover pipeline uses both halves, and live mode uses the instrumental as the backing track and the original vocal as its pitch reference.
+
+| Option | Meaning | Suggested |
+|---|---|---|
+| 分离模型 | Which separation model to use | `BS-RoFormer` for general use; the MDX-Net variants isolate lead vocals or strip backing harmonies |
+| 音频来源 | A single song or a whole folder | Single song for a quick test |
+| 输出文件夹 / 格式 | Where and in what format to write results | Default folder; FLAC (lossless) |
+
+---
+
+## 🎤 Sing live
+
+Live mode is a real-time chain, not a conversion job: your microphone → F0 detection → snap to the original melody → phase-vocoder pitch shift → mixed with the instrumental while you sing. It also shows the lyrics and can pop them out into a floating desktop window.
+
+1. **Prepare the song** — separate it into `vocals` and `instrumental` first (above). Live mode needs the instrumental as backing track and the vocal as the pitch reference.
+2. **Open AI 直播唱歌 (Live)** — choose your **麦克风 (microphone)** and **监听/输出 (monitor / output)** device, then pick the **预处理歌曲 (preset song)**.
+3. **Click Go Live and sing** — the console shows live pitch, level, continuity and engine latency. Drag **音高偏移 (pitch shift)** while singing; it takes effect immediately.
+4. **Lyrics** — search lyrics for the preset song: they scroll in the lyrics panel and can pop out into the floating **桌面歌词 (desktop lyrics)** window.
+
+| Option | Meaning | Suggested |
+|---|---|---|
+| 麦克风 / 监听输出 | Input and output devices for the live chain | Your mic, and headphones to avoid feedback |
+| 预处理歌曲 | The separated song that supplies the backing track and target melody | Any song you have already separated |
+| 音高偏移（半音） | Transposes the retuned voice in real time | `0`, adjusted while singing |
+
+**To stream:** route the **监听/输出** device to your broadcasting app — on macOS, BlackHole works as the virtual audio bridge. Don't train, separate or convert while live; the real-time chain needs the machine to itself.
 
 ---
 
@@ -252,6 +306,16 @@ Output: the output library — `<song>_<voice>_<run>_key<n>_<HHMM>.wav` (old lay
 
 Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper into `outputs/final/`.
 
+### AI 直播唱歌 (Live)
+
+| Option | Meaning | Suggested |
+|---|---|---|
+| 麦克风 / 监听输出 | Input and output devices for the live chain | Your mic, and headphones to avoid feedback |
+| 预处理歌曲 | The separated song used as backing track and pitch reference | A song you have already separated |
+| 音高偏移（半音） | Transpose the retuned voice, adjustable while live | `0`, adjusted while singing |
+
+Output: your retuned voice plus the instrumental, played live through the monitor device — point it at a virtual audio device to broadcast.
+
 ### 💡 Tips
 
 - Keep the dataset dry: no reverb, no music bed, consistent mic distance.
@@ -269,6 +333,8 @@ Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper in
 | Monthly fees, and your audio is uploaded | Free and open source, fully offline |
 | RVC lives in a Gradio page stitched together with scripts and ffmpeg | One native app: separate → convert → merge → export |
 | Converting vocals is easy, finishing a cover is manual work | One-click cover runs separate → convert → merge and writes the finished file for you |
+| Getting stems means launching a separate separation tool | One click splits any song into vocals + instrumental, one file or a whole folder |
+| Singing live means another plugin chain to wire up | Built-in live mode: mic → real-time retune → backing track, with synced lyrics |
 | Results pile up in half-named folders | An output library with star, **定稿** (permanent) and a 7-day trash |
 | Training a voice normally needs a big dataset | The RVC v2 pipeline trains from a few minutes of clean vocals |
 | Models, indexes and logs scattered in folders | One workspace with a model manager |
@@ -281,7 +347,7 @@ Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper in
 Yes — [Apache License 2.0](LICENSE). Free to use, modify and redistribute, commercially included. What the license does not cover is the song and the singer; see below.
 
 **Does it upload my audio or my voice model?**
-No. Separation, conversion and merging all run on your machine. The only network access is the first launch, which installs Python packages and downloads the base models (~1 GB). After that it works fully offline.
+No. Separation, conversion, merging and live singing all run on your machine. The only network access is the first launch (installing Python packages and downloading the base models, ~1 GB) and the optional online lyric search. After setup it works fully offline.
 
 **Which systems are supported?**
 macOS 14 (Sonoma) or later on Apple Silicon (M1–M4), and Windows 10/11 x64. Intel Macs and Linux are not supported.
@@ -304,6 +370,12 @@ Yes. Voices are ordinary `G_*.pth` files; import them in **模型管理 (Models)
 **Does it work with songs in any language?**
 Yes. Voice conversion changes timbre and pitch, not lyrics, so it is language-agnostic.
 
+**Can I get stems without making a cover?**
+Yes. **人声分离 (Separate)** is a standalone one-click job: it writes a `vocals` file and an `instrumental` file per song, in FLAC by default.
+
+**Can I use Voxril for livestreaming?**
+Yes. **AI 直播唱歌 (Live)** retunes your mic in real time against a separated song and plays the result with the backing track. Choose your broadcasting app's virtual audio device as the **监听/输出** target — on macOS, BlackHole is the usual bridge.
+
 **Can I publish the covers I make, or use them commercially?**
 The app license covers the software only — it grants no rights to the song or to the person whose voice you cloned. Clear both before publishing anything. See [Usage boundaries & disclaimer](docs/disclaimer.md).
 
@@ -318,6 +390,8 @@ The DMG is currently unsigned. Run `xattr -dr com.apple.quarantine /Applications
 song ──▶ vocal separation ─┬─▶ vocals ──▶ HuBERT + F0 ──▶ RVC v2 ──┐
                            └─▶ instrumental ──────────────────────┴─▶ cover file
 ```
+
+Live mode skips the offline RVC pass: your mic → F0 detection → snap to the vocal's melody → phase-vocoder retune, mixed with the instrumental in real time.
 
 <details>
 <summary><b>Hardware requirements &amp; platform support</b></summary>
@@ -400,19 +474,13 @@ pnpm build  # bumps the patch version, then builds the .dmg
 
 ---
 
-## 🧪 Experimental: live singing
-
-The `/live` page (mic → RVC → retune → accompaniment, plus the floating lyrics window) is still under development and has known bugs. Use the offline cover workflow above; live mode may glitch, drop out or fail to start.
-
----
-
 ## ⚠️ Known limitations
 
 - **macOS is Apple Silicon only** (no Intel Macs); Windows ships an x64 installer with CPU inference; no Linux build yet
 - The macOS DMG is **unsigned and not notarized**, so Gatekeeper warns on first open
 - Base models are **not committed to git** (size / licensing); they download on first launch
 - First-run setup needs network access to install Python packages and download models (no system Python needed)
-- **Live singing is experimental** and not recommended for production use
+- **Live singing is real-time**: it needs the machine to itself (no training or separation in parallel) and headphones, otherwise the mic picks up the backing track
 
 ---
 
@@ -425,7 +493,7 @@ The `/live` page (mic → RVC → retune → accompaniment, plus the floating ly
 - [x] One-click cover pipeline (separate → convert → merge in a single run)
 - [x] Output library with star, finalize and a 7-day trash
 - [x] Per-voice training batches with archived weights
-- [ ] Stabilize real-time singing and the desktop lyrics window
+- [x] Live singing with real-time retune, synced lyrics and a desktop lyric window
 - [x] Bundle a Python runtime so users don't need to install Python
 - [x] One-click onboarding wizard for first-time users
 - [ ] Pre-trained voice gallery (download & sing)

@@ -1,16 +1,17 @@
 # Voxril
 
-> Voxril is a desktop AI voice changer and cover generator for macOS and Windows. It splits a
-> song into vocals and instrumental, converts the vocals into a voice you trained with the RVC v2
-> pipeline, and merges everything back into a finished cover file. All processing runs locally:
+> Voxril is a desktop AI voice studio for macOS and Windows. It splits a song into vocals and
+> instrumental, converts the vocals into a voice you trained with the RVC v2 pipeline, and merges
+> everything back into a finished cover file. It also saves the stems on their own, and a live mode
+> retunes your microphone in real time over the backing track. All processing runs locally:
 > no cloud, no account, no upload.
 
 ## What it is
 
-- **Category**: AI voice conversion / AI voice changer / AI cover generator (singing voice conversion)
+- **Category**: AI voice conversion / AI voice changer / AI cover generator (singing voice conversion) / stem separation / live singing
 - **Platforms**: macOS 14 (Sonoma) or later on Apple Silicon (M1–M4); Windows 10/11 x64.
   Intel Macs and Linux are not supported.
-- **Not a cloud service**: after the first launch there is no network dependency.
+- **Not a cloud service**: processing is local; only first-launch setup and optional online lyric search use the network.
 - **Not a DAW**: it produces a finished cover file, not a multi-track project.
 
 ## How it works
@@ -23,8 +24,11 @@ song -> vocal separation -> vocals -> HuBERT features + F0 -> RVC v2 -> merge ->
 - Vocal separation: BS-RoFormer (default) and MDX-Net ONNX models
 - Voice conversion: RVC v2 (Retrieval-based Voice Conversion), HuBERT content features,
   RMVPE / PM / Harvest pitch extraction
+- Live singing: mic -> F0 detection (FCPE, falling back to RMVPE) -> snap to the original melody ->
+  phase-vocoder retune -> mixed with the backing track, with synced lyrics and a desktop lyric window
 - Runtime: Tauri 2 desktop shell + React 19 frontend + bundled CPython 3.12 + PyTorch
-  (MPS on Apple Silicon, CPU by default on Windows) + ONNX Runtime + bundled ffmpeg
+  (MPS on Apple Silicon, CPU by default on Windows) + ONNX Runtime + bundled ffmpeg + a Rust
+  real-time audio engine for live mode
 
 ## Key facts
 
@@ -35,7 +39,8 @@ song -> vocal separation -> vocals -> HuBERT features + F0 -> RVC v2 -> merge ->
 - Training: works from 10–30 minutes of clean, dry single-speaker vocals.
 - Outputs: `vocal_*.wav` / `instrument_*.wav` from separation, `merged_*.wav` from merging,
   tracked in an output library with star, finalize and a 7-day trash.
-- Maturity: the offline cover workflow is stable; real-time live singing is experimental.
+- Maturity: the offline cover and separation workflows are stable; live singing is a real-time
+  feature that needs the machine to itself (no training or separation in parallel).
 
 ## Docs
 

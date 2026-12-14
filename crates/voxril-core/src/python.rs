@@ -51,6 +51,10 @@ fn common_env(project_root: &Path, data_dir: &Path, foreground: bool) -> Vec<(St
     let mut vars = vec![
         ("PYTHONPATH".to_string(), project_root.to_string_lossy().to_string()),
         ("PYTHONUNBUFFERED".to_string(), "1".to_string()),
+        // 强制 stdout/stderr 走 UTF-8：中文 Windows 默认按 GBK(cp936) 编码管道输出，
+        // Rust 侧按 UTF-8 读行会直接解码失败中断读取，把后面的 JSON 结果一起丢掉
+        // （issue：一键翻唱报"分离完成但未获取到结果"）
+        ("PYTHONIOENCODING".to_string(), "utf-8".to_string()),
         // 不生成 .pyc：内置运行时装在 src-tauri/bin 下，属于 `tauri dev` 的文件监听范围，
         // 运行期往里写 __pycache__ 会触发「重建 → 重启 → 再写」的死循环。
         ("PYTHONDONTWRITEBYTECODE".to_string(), "1".to_string()),
@@ -309,19 +313,21 @@ impl PythonExecutor {
 
             let mut file = OpenOptions::new().create(true).append(true).open(&log_path).ok();
             let mut reader = std::io::BufReader::new(stdout);
-            let mut line = String::new();
+            // 按字节行原样落盘：中文 Windows 上子进程可能输出 GBK，
+            // 按 UTF-8 读行会解码失败截断日志；原始字节交给读取端 lossy 处理
+            let mut bytes = Vec::new();
             let mut written_since_check: u64 = 0;
 
             loop {
-                line.clear();
-                if BufRead::read_line(&mut reader, &mut line).unwrap_or(0) == 0 {
+                bytes.clear();
+                if reader.read_until(b'\n', &mut bytes).unwrap_or(0) == 0 {
                     break;
                 }
                 let mut need_rotate = false;
                 if let Some(ref mut handle) = file {
-                    let _ = handle.write_all(line.as_bytes());
+                    let _ = handle.write_all(&bytes);
                     let _ = handle.flush();
-                    written_since_check += line.len() as u64;
+                    written_since_check += bytes.len() as u64;
                     if written_since_check >= 10 * 1024 * 1024 {
                         need_rotate = handle.metadata().map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false);
                         written_since_check = 0;
@@ -342,15 +348,15 @@ impl PythonExecutor {
             let mut err_reader = std::io::BufReader::new(stderr);
             written_since_check = 0;
             loop {
-                line.clear();
-                if BufRead::read_line(&mut err_reader, &mut line).unwrap_or(0) == 0 {
+                bytes.clear();
+                if err_reader.read_until(b'\n', &mut bytes).unwrap_or(0) == 0 {
                     break;
                 }
                 let mut need_rotate = false;
                 if let Some(ref mut handle) = file {
-                    let _ = handle.write_all(line.as_bytes());
+                    let _ = handle.write_all(&bytes);
                     let _ = handle.flush();
-                    written_since_check += line.len() as u64;
+                    written_since_check += bytes.len() as u64;
                     if written_since_check >= 10 * 1024 * 1024 {
                         need_rotate = handle.metadata().map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false);
                         written_since_check = 0;
