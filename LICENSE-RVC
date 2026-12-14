@@ -38,8 +38,8 @@ including but not limited to:
 - `infer/lib/rmvpe.py`
 - `infer/lib/audio.py`
 
-Those files are distributed under the MIT License above, not under the
-PolyForm Noncommercial license that covers Voxril's original code. Nothing in
+Those files stay under the MIT License above, independent of the Apache
+License 2.0 that covers Voxril's original code. Nothing in
 [`LICENSE`](LICENSE) restricts the rights granted here.
 
 See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the other upstream

@@ -84,10 +84,10 @@ python tools/verify_build_deps.py --quick
 
 ### 贡献授权
 
-项目采用 PolyForm Noncommercial 1.0.0（非商业免费，商业使用需授权）。提交 PR 即表示你同意：
+项目采用 [Apache License 2.0](LICENSE)（OSI 认证的开源协议，允许商用）。提交 PR 即表示你同意：
 
-- 你的贡献按项目当前许可分发；
-- 维护者可以为商业授权目的对你的贡献进行再许可（relicense）。
+- 你的贡献按 Apache-2.0 分发；
+- 你的贡献同时授予 Apache-2.0 第 3 条的专利许可。
 
 如果你所在的组织对此有限制，请先联系维护者。
 
@@ -109,6 +109,6 @@ Thanks for helping improve Voxril.
 - **Before opening a PR:** `pnpm -C web run build`, `cargo check --manifest-path src-tauri/Cargo.toml`, `python -m compileall -q infer tools configs`.
 - **PR rules:** one change per PR, Conventional Commits, include a screenshot for UI changes and a short verification note for audio changes. Never commit `.venv/`, model weights or test audio.
 - **Review:** expect a first response within about 7 days.
-- **Licensing:** the project is PolyForm Noncommercial 1.0.0. By submitting a PR you agree your contribution is distributed under the project license and may be relicensed by the maintainer for commercial licensing.
+- **Licensing:** the project is Apache-2.0. By submitting a PR you agree your contribution is distributed under Apache-2.0, including the patent grant in section 3.
 
 Good starting points are listed in [`docs/contributor-tasks.md`](docs/contributor-tasks.md).

@@ -1,7 +1,7 @@
 {
   "name": "voxril",
   "private": true,
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "web/node_modules/.bin/tauri dev",
     "build": "web/node_modules/.bin/tauri build",

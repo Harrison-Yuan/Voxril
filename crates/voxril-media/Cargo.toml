@@ -3,7 +3,7 @@ name = "voxril-media"
 version = "0.4.13"
 description = "Voxril media layer: ffmpeg probing, segment cut/remux, mixing and silence splitting"
 authors = ["RVC Team"]
-license = "PolyForm-Noncommercial-1.0.0"
+license = "Apache-2.0"
 edition = "2021"
 
 # 同样保持零 tauri 依赖。ffmpeg 可执行文件位置由 voxril-core::platform 解析。

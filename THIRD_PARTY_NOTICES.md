@@ -1,6 +1,6 @@
 # 第三方组件与许可声明
 
-Voxril 的自有代码使用 [PolyForm Noncommercial 1.0.0](LICENSE)。
+Voxril 的自有代码使用 [Apache License 2.0](LICENSE)。
 从 RVC 衍生的代码使用 MIT，全文与适用范围见 [LICENSE-RVC](LICENSE-RVC)。
 本文件汇总其余第三方代码、模型权重和随包分发的二进制。
 

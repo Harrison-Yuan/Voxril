@@ -34,4 +34,4 @@ python -m compileall -q infer tools configs
 - [ ] 本地跑过上面与改动相关的检查
 - [ ] 没有提交 `.venv/`、模型权重、测试音频、`node_modules/`、`src-tauri/target/`
 - [ ] 提交信息遵循 Conventional Commits（`feat:` / `fix:` / `docs:` / …）
-- [ ] 我同意我的贡献按项目当前许可（PolyForm Noncommercial 1.0.0）分发，并允许维护者为商业授权目的再许可
+- [ ] 我同意我的贡献按 Apache-2.0 许可分发（含第 3 条专利授权）

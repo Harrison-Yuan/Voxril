@@ -17,7 +17,7 @@
     <img src="https://img.shields.io/badge/🎬_怎么用-三步做翻唱-blue?style=for-the-badge" alt="怎么用">
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/许可证-PolyForm--NC--1.0-ef4444?style=for-the-badge" alt="License">
+    <img src="https://img.shields.io/badge/许可证-Apache--2.0-blue?style=for-the-badge" alt="License">
   </a>
 </p>
 
@@ -54,7 +54,7 @@ Voxril 是一款**桌面端 AI 变声器与翻唱生成器**，支持 macOS 与 
 - **完全本地** —— 不注册、不上传、不按首收费；只有首次启动需要联网
 
 技术上它是 Tauri 2 + React 19 的桌面应用，内置 CPython 3.12、PyTorch（Apple Silicon 走 MPS，
-Windows 默认 CPU）和成品库。源码可见，采用 PolyForm Noncommercial 1.0.0 许可。
+Windows 默认 CPU）和成品库。开源协议为 Apache License 2.0，允许商用。
 
 ---
 
@@ -187,7 +187,7 @@ Voxril 启动后就停在 **一键翻唱** 页。点一个按钮，它会自动�
 | 训练要多久？ | 看数据量和机器，时间很长，建议睡前开始 |
 | 中途能停吗？ | 训练可以停，下次从上次保存的进度继续；首次下载模型时别中途关 |
 | 唱出来跑调 / 怪声 | 先把 **变调** 调回 0，再试 ±1；仍然怪就降低 **检索特征比例** |
-| 翻唱能商用吗？ | 软件个人使用免费，商业使用需联系作者获得授权（详见「许可证」一节）；歌曲本身的版权仍需另行取得原作者许可 |
+| 翻唱能商用吗？ | 软件本身可自由商用（Apache-2.0）；但歌曲版权、原录音和被你模仿的歌手声音仍需另行取得权利人许可，见[使用边界与免责声明](docs/disclaimer.md) |
 
 ---
 
@@ -264,7 +264,7 @@ Voxril 启动后就停在 **一键翻唱** 页。点一个按钮，它会自动�
 
 | 常见痛点 | Voxril |
 |---|---|
-| 按月收费，音频还要传到别人服务器 | 个人与非商业用途免费、纯本地，音频不出本机 |
+| 按月收费，音频还要传到别人服务器 | 免费开源、纯本地，音频不出本机 |
 | RVC 只能靠浏览器里的 Gradio 加一堆脚本和 ffmpeg 拼起来 | 一个原生应用：分离 → 转换 → 合成 → 导出 |
 | 人声转换容易，做成成品还得手动拼轨 | 一键翻唱自动跑完分离 → 转换 → 合成，直接写出成品文件 |
 | 成品散落在各种半命名的文件夹里 | 成品库：星标、**定稿**（永久保留）、回收站 7 天 |
@@ -276,7 +276,7 @@ Voxril 启动后就停在 **一键翻唱** 页。点一个按钮，它会自动�
 ## ❓ 常见问题
 
 **Voxril 免费吗？**
-个人与非商业用途免费，采用 [PolyForm Noncommercial 1.0.0](LICENSE)。商业用途需要单独授权。
+免费，采用 [Apache License 2.0](LICENSE)：可自由使用、修改和再分发，**包括商业用途**。许可不覆盖的是歌曲和歌手，见下面「许可证」一节。
 
 **会上传我的音频或音色模型吗？**
 不会。分离、转换、混音全部在本机完成。只有首次启动会联网安装 Python 依赖并下载基础模型（约 1 GB），之后可完全离线使用。
@@ -463,11 +463,18 @@ Voxril 是公开开发的，非常欢迎 PR —— 小改动同样欢迎。
 
 ## 📄 许可证
 
-**PolyForm Noncommercial 1.0.0** —— 任何**非商业**用途都可以免费使用、修改和分发：个人学习、兴趣项目、研究，以及学校、公益机构、公共机构等非商业组织。
+**Apache License 2.0** —— 可自由使用、修改和再分发，**包括商业用途**，条件是保留许可证与声明、并标注你改动过的文件。Apache-2.0 还包含每位贡献者授予你的专利许可；如果你就专利问题起诉本项目，该许可自动终止。
 
-**商业使用需要书面授权。** 把 Voxril 用于商业产品或服务、或在其上开展业务，都需要单独取得商业授权 —— 可以通过 [GitHub](https://github.com/Harrison-Yuan) 联系作者沟通授权与合作。
+它**不**授予两样东西：
 
-源自 RVC 的部分仍遵循其原始 MIT 许可，全文见 [`LICENSE-RVC`](LICENSE-RVC)；完整第三方清单见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。上面的商业授权只覆盖 Voxril 原创代码 —— RVC 衍生部分任何人仍可按 MIT 商用。由于原创代码存在非商业限制，Voxril 属于 **source-available**，而非 OSI 定义的开源项目。
+- **歌曲与歌手。** 许可只覆盖软件本身。发布翻唱仍需要自行取得词曲著作权、原录音制作者权，以及你所模仿声音的权利人许可。
+- **第三方组件。** 源自 RVC 的文件保留其原始 MIT 许可，全文见 [`LICENSE-RVC`](LICENSE-RVC)；audio-slicer 同为 MIT。随包分发的 FFmpeg 与 Python 运行时、以及运行时下载的模型权重各自遵循其许可证，完整清单见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+"Voxril" 名称与图标不在本许可授予范围内。
+
+Voxril 早期采用 PolyForm Noncommercial 1.0.0，2026 年 12 月起改为 Apache-2.0。
+
+使用边界、发布前仍需自行取得的第三方权利，以及完整免责声明见 [`docs/disclaimer.md`](docs/disclaimer.md)。该文件**不给 Apache-2.0 增加任何额外限制**。
 
 ---
 

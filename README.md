@@ -17,7 +17,7 @@ Pick a voice, pick a song, click once. Voxril splits the song, swaps the vocals 
     <img src="https://img.shields.io/badge/🎬_How_to_use_in_3_steps-blue?style=for-the-badge" alt="How to use">
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-PolyForm--NC--1.0-ef4444?style=for-the-badge" alt="License">
+    <img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge" alt="License">
   </a>
 </p>
 
@@ -55,8 +55,8 @@ voice you trained yourself. Three things define it:
 - **Fully local** — no account, no upload, no per-song fee; the only network use is the first launch
 
 Technically it is a Tauri 2 + React 19 desktop app with a bundled CPython 3.12, PyTorch (MPS on
-Apple Silicon, CPU by default on Windows) and an output library. Source-available under
-PolyForm Noncommercial 1.0.0.
+Apple Silicon, CPU by default on Windows) and an output library. Open source under the
+Apache License 2.0, including commercial use.
 
 ---
 
@@ -266,7 +266,7 @@ Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper in
 
 | The usual pain | Voxril |
 |---|---|
-| Monthly fees, and your audio is uploaded | Free for personal and noncommercial use, fully offline |
+| Monthly fees, and your audio is uploaded | Free and open source, fully offline |
 | RVC lives in a Gradio page stitched together with scripts and ffmpeg | One native app: separate → convert → merge → export |
 | Converting vocals is easy, finishing a cover is manual work | One-click cover runs separate → convert → merge and writes the finished file for you |
 | Results pile up in half-named folders | An output library with star, **定稿** (permanent) and a 7-day trash |
@@ -278,7 +278,7 @@ Output: `merged_*.wav`. Hit **定稿** in the output library to move a keeper in
 ## ❓ FAQ
 
 **Is Voxril free?**
-Yes, for personal and noncommercial use — [PolyForm Noncommercial 1.0.0](LICENSE). Commercial use needs a separate license.
+Yes — [Apache License 2.0](LICENSE). Free to use, modify and redistribute, commercially included. What the license does not cover is the song and the singer; see below.
 
 **Does it upload my audio or my voice model?**
 No. Separation, conversion and merging all run on your machine. The only network access is the first launch, which installs Python packages and downloads the base models (~1 GB). After that it works fully offline.
@@ -305,7 +305,7 @@ Yes. Voices are ordinary `G_*.pth` files; import them in **模型管理 (Models)
 Yes. Voice conversion changes timbre and pitch, not lyrics, so it is language-agnostic.
 
 **Can I publish the covers I make, or use them commercially?**
-The app license covers the software only — it grants no rights to the song or to the person whose voice you cloned. Clear both before publishing anything.
+The app license covers the software only — it grants no rights to the song or to the person whose voice you cloned. Clear both before publishing anything. See [Usage boundaries & disclaimer](docs/disclaimer.md).
 
 **macOS says the app is damaged or can't be verified.**
 The DMG is currently unsigned. Run `xattr -dr com.apple.quarantine /Applications/Voxril.app` once, then open it normally.
@@ -465,11 +465,18 @@ Upstream license notices are collected in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY
 
 ## 📄 License
 
-**PolyForm Noncommercial 1.0.0** — free to use, modify and share for any **noncommercial** purpose: personal study, hobby projects and research, plus noncommercial organizations such as schools, charities and public institutions.
+**Apache License 2.0** — free to use, modify and redistribute, **including commercially**, as long as you keep the license and notices and state your changes. Apache-2.0 also carries an explicit patent grant from every contributor; that grant ends if you sue the project over patents.
 
-**Commercial use requires a written license.** Using Voxril in a commercial product or service, or building a business on it, needs a separate commercial license — get in touch via [GitHub](https://github.com/Harrison-Yuan) to talk about licensing or cooperation.
+Two things it does **not** give you:
 
-RVC-derived parts keep their original MIT terms, reproduced in [`LICENSE-RVC`](LICENSE-RVC); the full third-party list is in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The commercial license above covers Voxril's original code only — anyone may still use the MIT-licensed RVC-derived files commercially under MIT. Because of the noncommercial restriction on the original code, Voxril is **source-available**, not OSI-approved open source.
+- **The song and the singer.** The license covers the software only. Publishing a cover still requires the rights to the composition, to the original recording, and to the voice you imitated. Clear those yourself.
+- **Upstream components.** Files derived from RVC keep their original MIT terms, reproduced in [`LICENSE-RVC`](LICENSE-RVC); audio-slicer is MIT as well. The bundled FFmpeg and Python runtime, and the model weights downloaded at runtime, each follow their own licenses — the full list is in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+The name "Voxril" and its logo are not granted by this license.
+
+Voxril was previously released under PolyForm Noncommercial 1.0.0 and was relicensed to Apache-2.0 in December 2026.
+
+Usage boundaries, the third-party rights you still need to clear, and the full disclaimer live in [`docs/disclaimer.md`](docs/disclaimer.md). That document adds no restriction to Apache-2.0.
 
 ---
 

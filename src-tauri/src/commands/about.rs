@@ -124,7 +124,7 @@ pub async fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<
         app_name: if app_name.is_empty() { "Voxril".to_string() } else { app_name },
         version,
         identifier: app.config().identifier.clone(),
-        license: "PolyForm Noncommercial 1.0.0".to_string(),
+        license: "Apache License 2.0".to_string(),
         os,
         arch,
         cpu_cores,

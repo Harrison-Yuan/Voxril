@@ -3,7 +3,7 @@ name = "voxril-core"
 version = "0.4.13"
 description = "Voxril shared core: workspace layout, run manifests, database, python executor, platform layer"
 authors = ["RVC Team"]
-license = "PolyForm-Noncommercial-1.0.0"
+license = "Apache-2.0"
 edition = "2021"
 
 # 本 crate 必须保持零 tauri 依赖：GUI/框架相关逻辑一律留在 app 壳层，
