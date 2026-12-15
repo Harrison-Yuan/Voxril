@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <meta name="theme-color" content="#6366F1" />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
+
+    <title>Voxril — 用自己的声音，离线翻唱任何一首歌</title>
+    <meta
+      name="description"
+      content="Voxril 是一款本地离线的 AI 变声与翻唱生成器：拆出人声、换成你训练的音色、贴回伴奏，一次导出成品。支持 macOS 与 Windows，不上传、不注册、不订阅。"
+    />
+    <meta
+      name="keywords"
+      content="Voxril, AI 翻唱, AI 变声, 声音转换, RVC v2, 人声分离, AI cover, voice conversion, voice changer, singing voice conversion, offline, 本地离线"
+    />
+    <meta name="author" content="Harrison Yuan" />
+    <link rel="canonical" href="https://voxril.cosvast.com/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Voxril" />
+    <meta property="og:title" content="Voxril — 用自己的声音，离线翻唱任何一首歌" />
+    <meta
+      property="og:description"
+      content="选音色、选歌、点一下。拆人声 → 换音色 → 贴回伴奏，全部在你自己电脑上完成。"
+    />
+    <meta property="og:url" content="https://voxril.cosvast.com/" />
+    <meta property="og:image" content="https://voxril.cosvast.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:locale:alternate" content="en_US" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Voxril — 用自己的声音，离线翻唱任何一首歌" />
+    <meta
+      name="twitter:description"
+      content="本地 AI 翻唱：拆人声 → 换音色 → 贴回伴奏，一次导出成品。不上传、不注册、不订阅。"
+    />
+    <meta name="twitter:image" content="https://voxril.cosvast.com/og.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://voxril.cosvast.com/#org",
+            "name": "Voxril",
+            "alternateName": ["Voxril AI", "Voxril 翻唱", "Voxril voice changer"],
+            "url": "https://voxril.cosvast.com/",
+            "logo": "https://voxril.cosvast.com/favicon.svg",
+            "sameAs": ["https://github.com/Harrison-Yuan/Voxril"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://voxril.cosvast.com/#website",
+            "name": "Voxril",
+            "url": "https://voxril.cosvast.com/",
+            "inLanguage": "zh-CN",
+            "publisher": { "@id": "https://voxril.cosvast.com/#org" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://voxril.cosvast.com/#app",
+            "name": "Voxril",
+            "applicationCategory": "MultimediaApplication",
+            "operatingSystem": "macOS 14+, Windows 10/11 x64",
+            "description": "Local AI voice changer and cover generator. Splits a song into vocals and instrumental, converts the vocals into a voice you trained with RVC v2, and merges everything back into a finished cover — entirely offline.",
+            "url": "https://voxril.cosvast.com/",
+            "downloadUrl": "https://github.com/Harrison-Yuan/Voxril/releases/latest",
+            "softwareVersion": "0.4.5",
+            "license": "https://github.com/Harrison-Yuan/Voxril/blob/main/LICENSE",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD",
+              "description": "Free and open source under the Apache License 2.0"
+            },
+            "featureList": [
+              "One-click cover: separate → convert → merge",
+              "Local RVC v2 voice conversion",
+              "BS-RoFormer vocal separation",
+              "Train a voice from 10–30 minutes of clean vocals",
+              "Output library with star, finalize and 7-day trash",
+              "Fully offline after first launch"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://voxril.cosvast.com/#faq",
+            "inLanguage": "zh-CN",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Voxril 免费吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "完全免费，采用 Apache License 2.0 开源许可，个人和商业使用都可以。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "会上传我的音频或音色模型吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "不会。分离、转换、混音全部在本机完成。只有首次启动会联网安装 Python 依赖并下载基础模型（约 1 GB），之后可以完全离线使用。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "支持哪些系统？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "macOS 14 (Sonoma) 及以上、Apple Silicon（M1–M4）；Windows 10/11 x64。不支持 Intel Mac，也没有 Linux 版。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "需要自己装 Python，或者配独立显卡吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "都不需要。CPython 3.12 已内置；macOS 用 PyTorch MPS 走统一内存，Windows 版默认 CPU 推理，有 NVIDIA 显卡时可以换成 CUDA 版 PyTorch。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "训练一个音色需要多少音频？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "10–30 分钟干净、无伴奏、单人的人声。混响、人声后面垫着音乐、麦克风距离忽远忽近，比数据量少更伤质量。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "和 RVC WebUI 有什么区别？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "转换内核相同，都是 RVC v2。Voxril 把它包成原生应用：一键分离 → 转换 → 混音、模型管理、成品库，而不是浏览器里的 Gradio 加一堆脚本和手写 ffmpeg。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "训练好的音色能备份或迁移吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "可以。音色就是普通的 G_*.pth 文件，在模型管理里导入即可。留着 .pth 就是备份，复用音色永远不需要重新训练。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "外语歌也能翻唱吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "能。声音转换改的是音色和音高，不改歌词，所以与语言无关。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "做出来的翻唱能公开发布或商用吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "软件许可只覆盖程序本身，不包含歌曲版权，也不包含被克隆声音本人的授权。发布前这两项都要自行谈妥。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "macOS 提示「已损坏」或「无法验证开发者」怎么办？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "目前 DMG 未签名。执行一次 xattr -dr com.apple.quarantine /Applications/Voxril.app，之后正常打开即可。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

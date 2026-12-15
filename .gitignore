@@ -26,8 +26,7 @@ web/node_modules/
 web/dist/
 apps/*/web/dist/
 
-# 官网（本地维护，不入库）
-/site/
+# 官网（site/）源码入库；构建产物与依赖由各 .gitignore 排除
 
 # Tauri
 target/

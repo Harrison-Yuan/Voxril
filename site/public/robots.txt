@@ -1,0 +1,70 @@
+# 所有常规与 AI 抓取器均允许（本站为公开产品官网，无需登录即可阅读全文）
+User-agent: *
+Allow: /
+
+# OpenAI（ChatGPT Search / GPTBot）
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+# Anthropic（Claude）
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+# Perplexity
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+# Google Gemini（AI 训练/引用开关）
+User-agent: Google-Extended
+Allow: /
+
+# Apple Intelligence
+User-agent: Applebot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+# 字节系（豆包 / 头条搜索）
+User-agent: Bytespider
+Allow: /
+
+# 百度（文心一言）
+User-agent: Baiduspider
+Allow: /
+
+# 其他常见 AI / 数据抓取器
+User-agent: Amazonbot
+Allow: /
+
+User-agent: cohere-ai
+Allow: /
+
+User-agent: YouBot
+Allow: /
+
+User-agent: meta-externalagent
+Allow: /
+
+User-agent: DuckAssistBot
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
+Sitemap: https://voxril.cosvast.com/sitemap.xml

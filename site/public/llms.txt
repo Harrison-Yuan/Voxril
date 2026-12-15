@@ -1,0 +1,52 @@
+# Voxril
+
+> Voxril is a desktop AI voice studio for macOS and Windows. It splits a song into vocals and
+> instrumental, converts the vocals into a voice you trained with the RVC v2 pipeline, and merges
+> everything back into a finished cover file. It also saves the stems on their own, and a live mode
+> retunes your microphone in real time over the backing track. All processing runs locally:
+> no cloud, no account, no upload.
+
+## Product
+
+- Category: AI cover generator / AI voice changer (singing voice conversion) / stem separation / live singing
+- Platforms: macOS 14 (Sonoma) or later on Apple Silicon (M1–M4); Windows 10/11 x64.
+  Intel Macs and Linux are not supported.
+- Requirements: 8 GB RAM minimum (16 GB recommended), 6 GB disk for the app plus base models,
+  ~1 GB of models downloaded on first launch. No discrete GPU required.
+- License: Apache License 2.0 — free and open source, personal and commercial use allowed.
+- Maturity: the offline cover and separation workflows are stable; live singing is a real-time
+  feature that needs the machine to itself (no training or separation in parallel).
+
+## How it works
+
+```
+song -> vocal separation -> vocals -> HuBERT features + F0 -> RVC v2 -> merge -> cover.wav
+                          -> instrumental -----------------------------^
+```
+
+- Vocal separation: BS-RoFormer (default), Mel-Band RoFormer, MDX-Net ONNX
+- Voice conversion: RVC v2 with HuBERT content features and RMVPE / PM / Harvest pitch extraction
+- Live singing: mic -> F0 detection (FCPE, falling back to RMVPE) -> snap to the original melody ->
+  phase-vocoder retune -> mixed with the backing track, with synced lyrics and a desktop lyric window
+- Training: 10–30 minutes of clean, dry, single-speaker vocals
+- Runtime: Tauri 2 + React 19 + bundled CPython 3.12 + PyTorch (MPS on Apple Silicon, CPU on
+  Windows) + ONNX Runtime + bundled ffmpeg + a Rust real-time audio engine for live mode
+
+## Download
+
+- Latest installers: https://github.com/Harrison-Yuan/Voxril/releases/latest
+- Fast mirror (Cloudflare R2, reachable from mainland China): https://dl.cosvast.cn/voxril/
+- macOS: Voxril_<version>_aarch64.dmg (unsigned; see quarantine note below)
+- Windows: Voxril_<version>_x64-setup.exe
+- macOS unsigned build: run `xattr -dr com.apple.quarantine /Applications/Voxril.app` once
+
+## Docs
+
+- README (English): https://github.com/Harrison-Yuan/Voxril/blob/main/README.md
+- README (中文): https://github.com/Harrison-Yuan/Voxril/blob/main/README.zh.md
+- Releases and release notes: https://github.com/Harrison-Yuan/Voxril/releases
+- Issues: https://github.com/Harrison-Yuan/Voxril/issues
+- Artifact lifecycle & workspace layout: https://github.com/Harrison-Yuan/Voxril/blob/main/docs/ARTIFACT_LIFECYCLE_AND_WORKSPACE_LAYOUT.md
+- PyTorch MPS optimization: https://github.com/Harrison-Yuan/Voxril/blob/main/docs/PYTORCH_MPS_OPTIMIZATION.md
+- Training quality analysis: https://github.com/Harrison-Yuan/Voxril/blob/main/docs/TRAINING_QUALITY_ANALYSIS.md
+- Third-party notices: https://github.com/Harrison-Yuan/Voxril/blob/main/THIRD_PARTY_NOTICES.md
