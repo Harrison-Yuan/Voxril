@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Dropdown } from 'antd'
+import { Link, useLocation } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   ThunderboltOutlined,
@@ -10,8 +9,6 @@ import {
   AppstoreOutlined,
   CustomerServiceOutlined,
   PlayCircleOutlined,
-  DownOutlined,
-  ExperimentOutlined,
 } from '@ant-design/icons'
 
 import { useI18n } from '../i18n'
@@ -27,13 +24,19 @@ const PRIMARY_NAV = [
   { key: '/settings', navKey: 'nav.settings', icon: <SettingOutlined /> },
 ] as const
 
-/** 手动分步的老流程，收进「高级模式」。 */
+/**
+ * 手动分步的老流程。原先收在「高级模式」下拉里，Windows 用户反馈点菜单项进不去：
+ * 标题栏整条都是拖拽区（startDragging 会吃掉这次 mousedown 之后的 click），
+ * 下拉触发与弹层都依赖 antd 给节点挂上 `ant-dropdown-trigger` 才被排除在拖拽外，
+ * 少匹配一处就是「点了没反应」。这两项改用与主流程完全相同的 <Link> 实现，
+ * 命中 `a` 选择器，不经过任何弹层与拖拽判定。
+ */
 const ADVANCED_NAV = [
   { key: '/uvr', navKey: 'nav.uvr', icon: <ScissorOutlined /> },
   { key: '/infer', navKey: 'nav.infer', icon: <SoundOutlined /> },
 ] as const
 
-const navItemStyle = (isActive: boolean): React.CSSProperties => ({
+const navItemStyle = (isActive: boolean, muted = false): React.CSSProperties => ({
   display: 'flex',
   alignItems: 'center',
   gap: 6,
@@ -41,30 +44,33 @@ const navItemStyle = (isActive: boolean): React.CSSProperties => ({
   borderRadius: 'var(--radius-md)',
   fontSize: 12.5,
   fontWeight: isActive ? 600 : 400,
-  color: isActive ? 'var(--color-primary-hover)' : 'var(--color-text-secondary)',
+  color: isActive
+    ? 'var(--color-primary-hover)'
+    : muted
+      ? 'var(--color-text-tertiary)'
+      : 'var(--color-text-secondary)',
   background: isActive ? 'var(--color-primary-subtle)' : 'transparent',
   textDecoration: 'none',
   transition: 'var(--transition-fast)',
   border: isActive ? '1px solid var(--color-primary-border)' : '1px solid transparent',
   cursor: 'pointer',
+  whiteSpace: 'nowrap',
 })
 
 const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
 
 /** 落在这些元素上不发起窗口拖动 */
-const NON_DRAG_SELECTOR = 'a,button,input,select,textarea,[role="button"],[role="combobox"],[data-no-drag],.ant-btn,.ant-dropdown-trigger'
+const NON_DRAG_SELECTOR = 'a,button,input,select,textarea,[role="button"],[role="combobox"],[data-no-drag],.ant-btn,.ant-dropdown-trigger,.ant-popover,.ant-dropdown'
 
 /** 两次按下间隔小于这个值且位置几乎不变，视为双击标题栏 */
 const DOUBLE_CLICK_MS = 400
 
 export default function TitleBar() {
   const location = useLocation()
-  const navigate = useNavigate()
   const { t } = useI18n()
   const active = location.pathname
   /** 首页与 `/cover` 是同一个页面，高亮一并处理。 */
   const coverActive = active === '/' || active === '/cover'
-  const advancedActive = ADVANCED_NAV.some((item) => item.key === active)
   const [maximized, setMaximized] = useState(false)
   const lastPressRef = useRef({ x: 0, y: 0, at: 0 })
 
@@ -210,27 +216,29 @@ export default function TitleBar() {
             </Link>
           )
         })}
-        <Dropdown
-          trigger={['click']}
-          placement="bottomLeft"
-          menu={{
-            items: ADVANCED_NAV.map((item) => ({
-              key: item.key,
-              icon: item.icon,
-              label: t(item.navKey),
-            })),
-            selectedKeys: advancedActive ? [active] : [],
-            onClick: ({ key }) => navigate(key),
+        <span
+          aria-hidden
+          style={{
+            width: 1,
+            alignSelf: 'center',
+            height: 18,
+            margin: '0 6px',
+            background: 'var(--color-border-default)',
+            flexShrink: 0,
           }}
-        >
-          <div style={navItemStyle(advancedActive)}>
-            <span style={{ fontSize: 12, opacity: advancedActive ? 1 : 0.65 }}>
-              <ExperimentOutlined />
-            </span>
-            {t('nav.advanced')}
-            <DownOutlined style={{ fontSize: 9, opacity: 0.6 }} />
-          </div>
-        </Dropdown>
+        />
+        {ADVANCED_NAV.map((item) => (
+          <Link
+            key={item.key}
+            to={item.key}
+            // 分组含义保留在这里，不再单独占一个下拉入口
+            title={t('nav.advanced')}
+            style={navItemStyle(active === item.key, true)}
+          >
+            <span style={{ fontSize: 12, opacity: active === item.key ? 1 : 0.6 }}>{item.icon}</span>
+            {t(item.navKey)}
+          </Link>
+        ))}
       </nav>
 
       {/* 更新入口：有新版本时图标高亮并带红点 */}
