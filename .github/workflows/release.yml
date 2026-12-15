@@ -318,15 +318,20 @@ jobs:
       - name: Download release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 本 job 没有 checkout，工作目录不是 git 仓库；gh 不读 GITHUB_REPOSITORY，
+          # 不给 GH_REPO / --repo 就报「could not determine repository」
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p dl
-          # 只取本平台产物；更新包三件套在没配签名密钥时不存在，pattern 匹配不到不算错
-          gh release download "$TAG" -D dl \
-            -p '*.dmg' -p 'SHA256SUMS-macos.txt' \
-            -p 'latest-darwin-aarch64.json' -p 'Voxril.app.tar.gz' -p 'Voxril.app.tar.gz.sig' || true
+          # 必需产物：匹配不到就是真问题，让 gh 的报错直接留在日志里
+          gh release download "$TAG" --repo "$GH_REPO" -D dl \
+            -p '*.dmg' -p 'SHA256SUMS-macos.txt'
+          # 可选产物：没配签名密钥时整个不存在，缺了不影响镜像
+          gh release download "$TAG" --repo "$GH_REPO" -D dl \
+            -p 'latest-darwin-aarch64.json' -p 'Voxril.app.tar.gz' -p 'Voxril.app.tar.gz.sig' \
+            || echo "::notice title=r2::本平台没有更新包产物（未配置 TAURI_SIGNING_PRIVATE_KEY？）"
           ls -lh dl
-          [ -n "$(ls -A dl)" ] || { echo "::error title=r2::tag $TAG 下没有可同步的 macOS 产物"; exit 1; }
 
       - name: Upload to R2
         run: |
