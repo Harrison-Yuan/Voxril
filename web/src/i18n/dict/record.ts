@@ -21,11 +21,14 @@ export const record = {
     'record.bt_warning': '检测到蓝牙耳机：它的麦克风会切到通话模式（16 kHz），建议换设备',
     'record.device_test_hint': '先测 3 秒，看看环境底噪和设备是否正常',
 
-    'record.rules_title': '录之前，先做这四件事',
+    'record.rules_title': '录之前，先记住这六件事',
     'record.rule_quiet': '找一个安静的房间，关窗、关风扇和空调',
     'record.rule_distance': '麦克风离嘴 15–20 cm，稍微偏一点，避免喷麦',
+    'record.rule_articulate': '咬字清晰：把每个字送出去，宁可慢一点，不要含糊带过',
+    'record.rule_loud': '声音洪亮：电平条推到黄区最合适，别顶到红区（会削顶）',
     'record.rule_no_music': '不要放伴奏、不要外放；戴耳机也别开监听',
-    'record.rule_pause': '每句之间停半秒；读错就点「重录本句」',
+    'record.rule_pause': '每句之间停半秒；读错完全没关系，接着往下读就行，不满意再点「重录本段」',
+    'record.goal_hint': '这一步是在收集你的音色样本，不是朗诵比赛：自然、稳定、清楚就够了，音色好坏与朗读技巧无关。',
 
     'record.test': '测试 3 秒',
     'record.testing': '正在测试…',
@@ -128,11 +131,14 @@ export const record = {
     'record.bt_warning': 'Bluetooth headset detected: its mic switches to call mode (16 kHz). Consider another device.',
     'record.device_test_hint': 'Run a 3-second test to check the room noise and device',
 
-    'record.rules_title': 'Four things before you start',
+    'record.rules_title': 'Six things before you start',
     'record.rule_quiet': 'Use a quiet room; close windows, fans and air conditioning',
     'record.rule_distance': 'Keep the mic 15–20 cm away, slightly off-axis, to avoid plosives',
+    'record.rule_articulate': 'Articulate clearly — send every syllable out; slower is better than mumbled',
+    'record.rule_loud': 'Project your voice: aim for the yellow part of the level bar, never the red (clipping)',
     'record.rule_no_music': 'No backing track and no speakers; use headphones without monitoring',
-    'record.rule_pause': 'Pause half a second between sentences; if you stumble, re-record that line',
+    'record.rule_pause': 'Half a second between sentences; a stumble is fine — just keep reading, or hit “Re-record this take”',
+    'record.goal_hint': 'This step collects timbre samples, not a recital. Natural, steady and clear is enough — reading skill has nothing to do with the final voice.',
 
     'record.test': 'Test 3 seconds',
     'record.testing': 'Testing…',

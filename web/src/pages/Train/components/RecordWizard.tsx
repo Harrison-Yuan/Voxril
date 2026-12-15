@@ -510,6 +510,8 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
             <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
               <li>{t('record.rule_quiet')}</li>
               <li>{t('record.rule_distance')}</li>
+              <li>{t('record.rule_articulate')}</li>
+              <li>{t('record.rule_loud')}</li>
               <li>{t('record.rule_no_music')}</li>
               <li>{t('record.rule_pause')}</li>
             </ul>
@@ -615,6 +617,10 @@ export function RecordWizard({ open, initialVoice, onClose, onFinish }: RecordWi
               </Text>
             </Space>
           </div>
+
+          {/* 录音中最容易做偏的两件事：含糊、太轻，以及以为读错就废了。
+              这里常驻提醒一次，比在设备页看过一遍规则管用 */}
+          <Alert type="info" showIcon message={t('record.goal_hint')} />
 
           <div
             ref={linesBoxRef}
