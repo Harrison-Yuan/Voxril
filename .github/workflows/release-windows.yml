@@ -247,3 +247,50 @@ jobs:
             > "$MANIFEST"
           cat "$MANIFEST"
           gh release upload "$TAG" "$SIG" "$MANIFEST" --clobber
+
+  # ── R2 镜像：与 release.yml 的 r2-sync 同构，只同步本平台产物 ──
+  # 启用前提与开关见 release.yml 注释（vars.R2_SYNC=on + R2_* secrets/vars）。
+  # 两个 job 写同一个扁平目录但文件名互不重叠，并行安全。
+  r2-sync:
+    name: R2 mirror (Windows)
+    needs: windows
+    if: vars.R2_SYNC == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      BUCKET: ${{ vars.R2_BUCKET }}
+      PUBLIC_BASE: ${{ vars.R2_PUBLIC_BASE }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          gh release download "$TAG" -D dl \
+            -p '*.exe' -p 'SHA256SUMS-windows.txt' \
+            -p 'latest-windows-x86_64.json' -p '*.exe.sig' || true
+          ls -lh dl
+          [ -n "$(ls -A dl)" ] || { echo "::error title=r2::tag $TAG 下没有可同步的 Windows 产物"; exit 1; }
+
+      - name: Upload to R2
+        run: |
+          set -euo pipefail
+          : "${BUCKET:?未配置 vars.R2_BUCKET}" "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          for f in dl/*; do
+            aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
+          done
+
+      - name: Anonymous read-back check
+        run: |
+          set -euo pipefail
+          for f in dl/*; do
+            url="${PUBLIC_BASE}/voxril/$(basename "$f")"
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url")
+            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
+            echo "OK $url"
+          done

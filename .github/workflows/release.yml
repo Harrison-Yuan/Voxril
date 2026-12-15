@@ -287,3 +287,59 @@ jobs:
             > "$MANIFEST"
           cat "$MANIFEST"
           gh release upload "$TAG" "$PKG" "$SIG" "$MANIFEST" --clobber
+
+  # ── R2 镜像：把 release 产物同步到 https://dl.cosvast.cn/voxril/ ──
+  # 官网下载以 R2 直链为主（国内可达性好），GitHub Releases 兜底。
+  # 目录是"扁平单通道"（参考 novelai 的发布布局）：安装包名自带版本号，
+  # latest-*.json 每发覆盖——按 tag 分目录会让老链接永远停在旧版。
+  #
+  # 启用前提（仓库 Settings → Secrets and variables → Actions）：
+  #   vars:    R2_SYNC=on · R2_BUCKET=<桶名> · R2_PUBLIC_BASE=https://dl.cosvast.cn
+  #   secrets: R2_ACCESS_KEY_ID · R2_SECRET_ACCESS_KEY · R2_ENDPOINT
+  # 未开启时本 job 直接跳过，不影响 GitHub 发布本身。
+  r2-sync:
+    name: R2 mirror (macOS)
+    needs: macos
+    if: vars.R2_SYNC == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      BUCKET: ${{ vars.R2_BUCKET }}
+      PUBLIC_BASE: ${{ vars.R2_PUBLIC_BASE }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          # 只取本平台产物；更新包三件套在没配签名密钥时不存在，pattern 匹配不到不算错
+          gh release download "$TAG" -D dl \
+            -p '*.dmg' -p 'SHA256SUMS-macos.txt' \
+            -p 'latest-darwin-aarch64.json' -p 'Voxril.app.tar.gz' -p 'Voxril.app.tar.gz.sig' || true
+          ls -lh dl
+          [ -n "$(ls -A dl)" ] || { echo "::error title=r2::tag $TAG 下没有可同步的 macOS 产物"; exit 1; }
+
+      - name: Upload to R2
+        run: |
+          set -euo pipefail
+          : "${BUCKET:?未配置 vars.R2_BUCKET}" "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          for f in dl/*; do
+            # 不加 --acl：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
+            aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
+          done
+
+      # 匿名回读：兜住"传上去了但桶/域没开公开读"——那种故障只有用户下载时才暴露
+      - name: Anonymous read-back check
+        run: |
+          set -euo pipefail
+          for f in dl/*; do
+            url="${PUBLIC_BASE}/voxril/$(basename "$f")"
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url")
+            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
+            echo "OK $url"
+          done
