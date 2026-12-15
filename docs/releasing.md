@@ -57,10 +57,33 @@
 - **只有 Apple Silicon 清单**：`latest-darwin-aarch64.json` 对应 `darwin-aarch64`，
   Intel Mac 请求 `latest-darwin-x86_64.json` 必然 404（本来也不支持 Intel，行为一致）
 
+## R2 镜像同步（可选）
+
+两个 Release 工作流各带一个 `r2-sync` job：GitHub 发布成功后，把本平台产物按**同名**
+原样传到 Cloudflare R2 的 `voxril/` 目录。官网下载以它为主链
+（国内直连远快于 `objects.githubusercontent.com`），GitHub Release 资产直链留作兜底。
+
+| 位置 | 内容 |
+|---|---|
+| `vars.R2_SYNC` | 等于 `on` 才跑；未配置时整个 job 跳过，不影响 GitHub 发布 |
+| `vars.R2_BUCKET` | 桶名 |
+| `vars.R2_PUBLIC_BASE` | `https://dl.cosvast.cn`，不带结尾斜杠 |
+| `secrets.R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 API Token |
+| `secrets.R2_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com`，**不是自定义域** |
+
+- **扁平单通道**：文件名自带版本号，`latest-*.json` 每发覆盖。按 tag 分目录会让
+  「最新」链接永远停在旧版，两个平台写同一目录但文件名互不重叠，并行安全
+- **不加 `--acl`**：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
+- **region 固定 `auto`**：不给 region 时 aws cli 不会走自定义 endpoint，
+  而是拿默认区域去连真实 AWS，报一句 `Could not connect to the endpoint URL`
+- job 末尾用 `curl -sI` 匿名回读每个对象，兜住「传上去了但公开读没开」——
+  只取状态码，整包下载 700 MB 的 dmg 会被超时掐断成假失败
+
 ## 发布后的自检
 
 ```bash
 gh release download <tag> -p "latest-*.json" -D /tmp/chk && cat /tmp/chk/latest-*.json
+curl -sI https://dl.cosvast.cn/voxril/Voxril_<version>_aarch64.dmg | head -1   # 镜像同步过应 200
 ```
 
 清单里的 `version` 必须等于 tag、`platforms` 只含本平台、`url` 指向本 Release 的资产。
