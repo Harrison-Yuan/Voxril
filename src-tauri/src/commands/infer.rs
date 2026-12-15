@@ -217,9 +217,12 @@ def _cleanup_subprocess():
     try:
         import subprocess
         if sys.platform == 'win32':
-            subprocess.run(['taskkill', '/F', '/T', '/PID', str(os.getpid())], capture_output=True, timeout=3)
-        else:
-            subprocess.run(['pkill', '-9', '-P', str(os.getpid())], capture_output=True, timeout=3)
+            # 绝不能 taskkill /T /PID 指向自己：/T 连本体一起杀掉，正常退出
+            # 也会变成 exit code 1，把明明成功的转换误报成"进程异常退出"
+            # （Windows issue 反馈）。Windows 孤儿进程由 Rust 侧
+            # kill_orphan_multiprocessing 在 wait 之后统一回收。
+            return
+        subprocess.run(['pkill', '-9', '-P', str(os.getpid())], capture_output=True, timeout=3)
     except Exception:
         pass
 
@@ -409,26 +412,43 @@ sys.stdout.flush()
     })?;
     // Clear PID — process finished or was killed
     *state.infer_pid.lock().await = None;
-    let status = status.map_err(|e| format!("转换进程错误: {}", e))?
-;
+    let status = status
+        .map_err(|e| format!("转换进程错误: {}", e))?;
 
     if !status.success() {
-        let stderr_lines = tokio::fs::read_to_string(&stderr_path).await.unwrap_or_default();
-        let stderr_filtered: String = stderr_lines.lines()
-            .filter(|l| !l.contains("DEBUG:numba"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let hint = if stderr_filtered.trim().is_empty() { String::new() } else { format!("\nstderr: {}", stderr_filtered.trim()) };
+        // 退出码非 0 但拿到了 ok:true 的结果 JSON：以结果为准。
+        // 清理钩子（如历史上的 Windows 自杀式 taskkill）能让成功运行带出坏退出码；
+        // 真正中途崩溃不会有完整 JSON，或 JSON 里 ok 为 false，仍走失败分支。
+        let recovered = !last_json_line.is_empty()
+            && serde_json::from_str::<serde_json::Value>(&last_json_line)
+                .ok()
+                .and_then(|v| v["ok"].as_bool())
+                .unwrap_or(false);
+        if !recovered {
+            let stderr_lines = tokio::fs::read_to_string(&stderr_path).await.unwrap_or_default();
+            let stderr_filtered: String = stderr_lines.lines()
+                .filter(|l| !l.contains("DEBUG:numba"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let hint = if stderr_filtered.trim().is_empty() { String::new() } else { format!("\nstderr: {}", stderr_filtered.trim()) };
+            let _ = app.emit(event_name, &ConvertProgressPayload {
+                event_id: event_id.clone(),
+                stage: stage.to_string(),
+                kind: "log".to_string(),
+                current: 0, total: 0, percent: 0,
+                message: format!("转换进程异常退出: exit code {}\n{}", status.code().unwrap_or(-1), stderr_filtered.trim()),
+            });
+            let _ = tokio::fs::remove_file(&stderr_path).await;
+            let _ = tokio::task::spawn_blocking(kill_orphan_multiprocessing).await;
+            return Err(format!("转换进程异常退出 (exit code: {}){}", status.code().unwrap_or(-1), hint));
+        }
         let _ = app.emit(event_name, &ConvertProgressPayload {
             event_id: event_id.clone(),
             stage: stage.to_string(),
             kind: "log".to_string(),
             current: 0, total: 0, percent: 0,
-            message: format!("转换进程异常退出: exit code {}\n{}", status.code().unwrap_or(-1), stderr_filtered.trim()),
+            message: format!("转换已完成（退出码 {} 来自收尾清理，已按结果判定为成功）", status.code().unwrap_or(-1)),
         });
-        let _ = tokio::fs::remove_file(&stderr_path).await;
-        let _ = tokio::task::spawn_blocking(kill_orphan_multiprocessing).await;
-        return Err(format!("转换进程异常退出 (exit code: {}){}", status.code().unwrap_or(-1), hint));
     }
     let _ = tokio::fs::remove_file(&stderr_path).await;
     let _ = tokio::task::spawn_blocking(kill_orphan_multiprocessing).await;
