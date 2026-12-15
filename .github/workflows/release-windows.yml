@@ -294,6 +294,20 @@ jobs:
           : "${AWS_ACCESS_KEY_ID:?未配置 secrets.R2_ACCESS_KEY_ID}"
           : "${AWS_SECRET_ACCESS_KEY:?未配置 secrets.R2_SECRET_ACCESS_KEY}"
           : "${AWS_ENDPOINT_URL:?未配置 secrets.R2_ENDPOINT}"
+          # 密钥值在日志里一律打成 ***，aws cli 只会说 "Invalid endpoint: ***"；
+          # 这里只输出判定结论，不回显值
+          bad() {
+            echo "::error::secrets.R2_ENDPOINT ${1}（正确形式：https://<account-id>.r2.cloudflarestorage.com，不带路径与结尾斜杠）"
+            exit 1
+          }
+          case "$AWS_ENDPOINT_URL" in
+            *[$'\n\r\t ']*) bad "含空白字符（多半是粘贴时带了换行或空格）" ;;
+            *"<"*|*">"*) bad "还是占位符，<account-id> 要换成真实的 32 位账户 ID" ;;
+            https://*.r2.cloudflarestorage.com) : ;;
+            https://*.r2.cloudflarestorage.com/*) bad "带了路径或结尾斜杠" ;;
+            https://*) bad "不是 R2 的 S3 API 域名（dl.cosvast.cn 这类自定义域只能读，不能当 endpoint）" ;;
+            *) bad "缺 https:// 前缀（不要填 <account-id> 占位符本身）" ;;
+          esac
           aws --version
           for f in dl/*; do
             # 不加 --acl：R2 不支持对象级 ACL，公开读在桶与自定义域上设置
