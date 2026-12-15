@@ -217,6 +217,14 @@ async fn main() {
               }
 
              tokio::spawn(async move {
+                 // 字幕偏好回填给音频引擎：歌词线程只读原子全局，不认识数据库
+                 {
+                     let state = handle.state::<AppState>();
+                     let s = voxril_core::lyrics_settings::LyricsSettings::load(&state.db).await;
+                     crate::audio_engine::accompaniment::LYRICS_MIN_HOLD_MS
+                         .store(s.min_line_hold_ms, std::sync::atomic::Ordering::Relaxed);
+                 }
+
                  // 数据目录迁移后：清理旧目录里属于本程序的条目。
                  // 迁移当时旧目录仍被本进程使用（Windows 上 dll 会被占用），所以放到下次启动补删
                  {
@@ -329,6 +337,8 @@ async fn main() {
             commands::config::set_last_experiment,
             commands::download::get_download_settings,
             commands::download::set_download_settings,
+            commands::lyrics::get_lyrics_settings,
+            commands::lyrics::set_lyrics_settings,
             commands::update::check_update,
             commands::update::open_url,
             commands::about::get_app_info,

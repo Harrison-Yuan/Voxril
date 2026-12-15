@@ -4,7 +4,7 @@
 //! 此模块提供动态加载/切换伴奏音频的能力。
 //! 同时管理全局 LRC 歌词数据，使引擎能在运行时动态加载歌词。
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,6 +39,12 @@ pub static ACC_PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// 伴奏是否已全部推入环形缓冲（由伴奏线程置位，输出级在缓冲排空后判定播放结束）
 pub static ACC_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// 每句歌词的最短停留（毫秒）。设置命令与启动加载写它，歌词线程每帧读它，
+/// 所以调整后立即生效，不用重启也不用重新加载歌词。
+/// 0 表示完全跟随 LRC 时间戳（密集谱子上会一闪而过）。
+pub static LYRICS_MIN_HOLD_MS: AtomicU64 =
+    AtomicU64::new(voxril_core::lyrics_settings::DEFAULT_MIN_HOLD_MS);
 
 /// 加载新伴奏音频到全局缓冲区（自动播放）
 pub fn load_audio(samples: Vec<f32>) {

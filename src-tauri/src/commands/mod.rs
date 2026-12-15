@@ -16,4 +16,5 @@ pub mod env;
 pub mod outputs;
 pub mod audio;
 pub mod live;
+pub mod lyrics;
 pub mod record;

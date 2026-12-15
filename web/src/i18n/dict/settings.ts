@@ -10,6 +10,15 @@ export const settings = {
     'settings.src_pypi_tuna': '清华镜像',
     'settings.src_pypi_aliyun': '阿里云镜像',
 
+    // ── 歌词字幕卡片 ──
+    'settings.lyrics_card': '歌词字幕',
+    'settings.lyrics_desc': '唱歌时字幕翻得太快跟不上？给每句设一个最短停留时间：只延后切句，不会改变伴奏、音高和录音。',
+    'settings.lyrics_min_hold': '每句最短停留',
+    'settings.lyrics_min_hold_off': '跟随歌词时间',
+    'settings.lyrics_min_hold_value': '{sec} 秒',
+    'settings.lyrics_hint': '设得越长，密集段落的字幕越可能落后于演唱；调到 0 就完全按歌词时间戳切换。改完立即生效，不用重启。',
+    'settings.lyrics_save_failed': '保存歌词设置失败：{err}',
+
     // ── 模型与依赖下载源卡片 ──
     'settings.download_card': '模型与依赖下载源',
     'settings.download_desc': '基础模型支持多源下载、断点续传与 SHA256 校验；Python 依赖支持 PyPI 镜像。失败都会自动切换下一个源。',
@@ -148,6 +157,15 @@ export const settings = {
     'settings.src_pypi_official': 'Official PyPI',
     'settings.src_pypi_tuna': 'Tsinghua mirror',
     'settings.src_pypi_aliyun': 'Aliyun mirror',
+
+    // ── 歌词字幕卡片 ──
+    'settings.lyrics_card': 'Lyrics',
+    'settings.lyrics_desc': 'Subtitles flip too fast to follow? Give each line a minimum on-screen time — it only delays the switch, leaving the backing track, pitch and recording untouched.',
+    'settings.lyrics_min_hold': 'Minimum line time',
+    'settings.lyrics_min_hold_off': 'Follow timestamps',
+    'settings.lyrics_min_hold_value': '{sec} s',
+    'settings.lyrics_hint': 'Longer values can lag behind your singing in dense sections; 0 switches strictly by the LRC timestamps. Takes effect immediately, no restart needed.',
+    'settings.lyrics_save_failed': 'Failed to save lyrics settings: {err}',
 
     // ── 模型与依赖下载源卡片 ──
     'settings.download_card': 'Model & dependency sources',

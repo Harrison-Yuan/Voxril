@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Input, Button, message, Alert, Select, Modal, Space, Spin, Progress } from 'antd'
+import { Input, Button, message, Alert, Select, Modal, Space, Spin, Progress, Slider } from 'antd'
 import {
   FolderOpenOutlined,
   SaveOutlined,
@@ -12,12 +12,15 @@ import {
   InfoCircleOutlined,
   SwapOutlined,
   CompassOutlined,
+  FileTextOutlined,
 } from '@ant-design/icons'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { workspaceApi } from '@/api/database'
 import { downloadApi } from '@/api/download'
 import type { DownloadSettings, DownloadSource, PipSource } from '@/api/download'
+import { lyricsApi, MIN_HOLD_CEIL_MS, MIN_HOLD_FLOOR_MS } from '@/api/lyrics'
+import type { LyricsSettings } from '@/api/lyrics'
 import { updateApi } from '@/api/update'
 import { useUpdaterStore } from '@/store/updaterStore'
 import { useAboutStore } from '@/store/aboutStore'
@@ -68,6 +71,9 @@ export default function SettingsPage() {
   })
   const [downloadSaving, setDownloadSaving] = useState(false)
 
+  // 歌词字幕：每句最短停留
+  const [lyrics, setLyrics] = useState<LyricsSettings>({ min_line_hold_ms: 1200 })
+
   // 关于 / 检查更新
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [currentVersion, setCurrentVersion] = useState('')
@@ -93,6 +99,14 @@ export default function SettingsPage() {
       setDownload(await downloadApi.get())
     } catch {
       /* 下载设置仅用于配置，读取失败保持默认值 */
+    }
+  }
+
+  const loadLyricsSettings = async () => {
+    try {
+      setLyrics(await lyricsApi.get())
+    } catch {
+      /* 读不到就按默认停留时长展示，写入时后端仍会给出真实值 */
     }
   }
 
@@ -122,6 +136,7 @@ export default function SettingsPage() {
   useEffect(() => {
     loadWorkspace()
     loadDownloadSettings()
+    loadLyricsSettings()
     loadDataDir()
     getVersion()
       .then(setCurrentVersion)
@@ -137,6 +152,15 @@ export default function SettingsPage() {
       message.error(t('settings.download_save_failed', { err: e?.message || e }))
     } finally {
       setDownloadSaving(false)
+    }
+  }
+
+  /** 拖完滑块才落盘：边拖边写会打爆 SQLite，也让字幕跟着抖动 */
+  const handleSaveLyrics = async (ms: number) => {
+    try {
+      setLyrics(await lyricsApi.set({ min_line_hold_ms: ms }))
+    } catch (e: any) {
+      message.error(t('settings.lyrics_save_failed', { err: e?.message || e }))
     }
   }
 
@@ -314,6 +338,57 @@ export default function SettingsPage() {
             ]}
           />
           <p style={{ fontSize: 12, color: 'var(--color-text-tertiary)', margin: '8px 0 0' }}>{t('settings.language_hint')}</p>
+        </div>
+      </div>
+
+      {/* Lyrics Card */}
+      <div className="ant-card" style={{ padding: 0, marginBottom: 20 }}>
+        <div
+          style={{
+            padding: '12px 20px',
+            borderBottom: '1px solid var(--color-border-subtle)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          <FileTextOutlined />
+          {t('settings.lyrics_card')}
+        </div>
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: 0 }}>
+            {t('settings.lyrics_desc')}
+          </p>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginBottom: 10 }}>
+              {t('settings.lyrics_min_hold')} ·{' '}
+              {lyrics.min_line_hold_ms === 0
+                ? t('settings.lyrics_min_hold_off')
+                : t('settings.lyrics_min_hold_value', {
+                    sec: (lyrics.min_line_hold_ms / 1000).toFixed(1),
+                  })}
+            </div>
+            <Slider
+              min={MIN_HOLD_FLOOR_MS}
+              max={MIN_HOLD_CEIL_MS}
+              step={200}
+              marks={{ 0: '0', 1200: '1.2s', 2000: '2s', 4000: '4s' }}
+              value={lyrics.min_line_hold_ms}
+              tooltip={{
+                formatter: (v) =>
+                  !v || v <= 0
+                    ? t('settings.lyrics_min_hold_off')
+                    : t('settings.lyrics_min_hold_value', { sec: ((v as number) / 1000).toFixed(1) }),
+              }}
+              onChange={(v: number) => setLyrics((s) => ({ ...s, min_line_hold_ms: v }))}
+              onChangeComplete={(v: number) => handleSaveLyrics(v)}
+            />
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--color-text-tertiary)', margin: 0 }}>
+            {t('settings.lyrics_hint')}
+          </p>
         </div>
       </div>
 

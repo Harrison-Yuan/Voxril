@@ -903,6 +903,10 @@ pub fn spawn_lyrics_thread(app_handle: &tauri::AppHandle) {
         let mut current_lrc: Option<LrcData> = None;
         let mut last_lrc_version: usize = 0;
         let mut prev_index: isize = -3;
+        // 最短停留跟踪：实际显示的行，以及它开始显示时的播放位置（秒）。
+        // 只影响"什么时候切走"，不影响时间轴本身，所以落后量永远不超过设置的停留时长
+        let mut hold_line: isize = -3;
+        let mut hold_start = 0.0f64;
         let mut tick: u32 = 0;
 
         let mut last_status = "stopped";
@@ -945,6 +949,8 @@ pub fn spawn_lyrics_thread(app_handle: &tauri::AppHandle) {
             if cur_song_ver != last_song_ver {
                 last_song_ver = cur_song_ver;
                 prev_index = -3;
+                hold_line = -3;
+                hold_start = 0.0;
                 last_status = "force-send";
             }
 
@@ -954,7 +960,9 @@ pub fn spawn_lyrics_thread(app_handle: &tauri::AppHandle) {
                 let cur_path = accompaniment::get_lrc_path();
                 current_lrc = None;
                 prev_index = -3;
-
+                // 换谱时必须丢掉正在停留的旧行：旧索引在新谱子里是完全另一句话
+                hold_line = -3;
+                hold_start = 0.0;
                 if !cur_path.is_empty() {
                     match std::fs::read_to_string(&cur_path) {
                         Ok(content) => {
@@ -989,7 +997,22 @@ pub fn spawn_lyrics_thread(app_handle: &tauri::AppHandle) {
 
             let (current_text, total_secs, current_idx) = if let Some(ref data) = current_lrc {
                 let pos_secs = pb as f64 / 48000.0;
-                let (ci, _ni) = data.find_line_at(pos_secs);
+                let (timed, _ni) = data.find_line_at(pos_secs);
+                // 每句最短停留：时间轴已经翻到下一句、但这句还没停够，就继续显示这句。
+                // 只延后切句、不动时间轴：下一帧取的仍是时间戳真实行，所以停够即自动
+                // 追平，落后量被停留时长封顶。首次出现、往回 seek（timed < hold_line）
+                // 都不做停留，立刻跳过去
+                let min_hold = accompaniment::LYRICS_MIN_HOLD_MS.load(Ordering::Relaxed) as f64 / 1000.0;
+                let holding = timed != hold_line
+                    && timed > hold_line
+                    && hold_line >= 0
+                    && min_hold > 0.0
+                    && pos_secs - hold_start < min_hold;
+                let ci = if holding { hold_line } else { timed };
+                if ci != hold_line {
+                    hold_line = ci;
+                    hold_start = pos_secs;
+                }
                 let text = if ci >= 0 { data.lines.get(ci as usize).map(|l| l.text.clone()).unwrap_or_default() } else { String::new() };
                 let dur = data.total_duration_secs();
                 (text, dur, ci)

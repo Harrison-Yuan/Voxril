@@ -10,6 +10,7 @@ pub mod cleanup;
 pub mod database;
 pub mod decode_audio;
 pub mod download_settings;
+pub mod lyrics_settings;
 pub mod platform;
 pub mod process_killer;
 pub mod python;
