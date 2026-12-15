@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, Fragment } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
@@ -15,26 +15,32 @@ import { useI18n } from '../i18n'
 import { VoxMark } from './VoxMark'
 import UpdateButton from './UpdateButton'
 
-/** 主流程入口：一键翻唱打头，训练/直播/模型/设置并列。 */
-const PRIMARY_NAV = [
+/**
+ * 顶栏导航。全部用 `<Link>`：标题栏整条是拖拽区，`startDragging()` 在 Windows 上会吃掉
+ * 这次 mousedown 之后的 click，所以下拉菜单 / 弹层这类二级入口不可靠（Windows 用户反馈
+ * 「高级模式」里的人声分离与语音转换点了没反应，就是这个链路脆弱）。`<a>` 命中
+ * NON_DRAG_SELECTOR 里的 `a`，既不触发拖拽也不经过任何弹层判定。
+ * 顺序：主流程 → 分隔线 → 手动分步（弱化）→ 设置固定末尾。
+ */
+type NavItem = {
+  key: string
+  navKey: string
+  icon: React.ReactNode
+  /** 手动分步的老流程，视觉上弱于主流程 */
+  muted?: boolean
+  /** 在该项前画一条分隔线 */
+  divider?: boolean
+}
+
+const NAV_ITEMS: NavItem[] = [
   { key: '/cover', navKey: 'nav.cover', icon: <PlayCircleOutlined /> },
   { key: '/train', navKey: 'nav.train', icon: <ThunderboltOutlined /> },
   { key: '/live', navKey: 'nav.live', icon: <CustomerServiceOutlined /> },
   { key: '/models', navKey: 'nav.models', icon: <AppstoreOutlined /> },
+  { key: '/uvr', navKey: 'nav.uvr', icon: <ScissorOutlined />, muted: true, divider: true },
+  { key: '/infer', navKey: 'nav.infer', icon: <SoundOutlined />, muted: true },
   { key: '/settings', navKey: 'nav.settings', icon: <SettingOutlined /> },
-] as const
-
-/**
- * 手动分步的老流程。原先收在「高级模式」下拉里，Windows 用户反馈点菜单项进不去：
- * 标题栏整条都是拖拽区（startDragging 会吃掉这次 mousedown 之后的 click），
- * 下拉触发与弹层都依赖 antd 给节点挂上 `ant-dropdown-trigger` 才被排除在拖拽外，
- * 少匹配一处就是「点了没反应」。这两项改用与主流程完全相同的 <Link> 实现，
- * 命中 `a` 选择器，不经过任何弹层与拖拽判定。
- */
-const ADVANCED_NAV = [
-  { key: '/uvr', navKey: 'nav.uvr', icon: <ScissorOutlined /> },
-  { key: '/infer', navKey: 'nav.infer', icon: <SoundOutlined /> },
-] as const
+]
 
 const navItemStyle = (isActive: boolean, muted = false): React.CSSProperties => ({
   display: 'flex',
@@ -56,6 +62,16 @@ const navItemStyle = (isActive: boolean, muted = false): React.CSSProperties => 
   cursor: 'pointer',
   whiteSpace: 'nowrap',
 })
+
+/** 主流程与手动分步之间的分组线 */
+const NAV_DIVIDER_STYLE: React.CSSProperties = {
+  width: 1,
+  alignSelf: 'center',
+  height: 18,
+  margin: '0 6px',
+  background: 'var(--color-border-default)',
+  flexShrink: 0,
+}
 
 const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
 
@@ -207,38 +223,18 @@ export default function TitleBar() {
           alignSelf: 'stretch',
         }}
       >
-        {PRIMARY_NAV.map((item) => {
+        {NAV_ITEMS.map((item) => {
           const isActive = item.key === '/cover' ? coverActive : active === item.key
           return (
-            <Link key={item.key} to={item.key} style={navItemStyle(isActive)}>
-              <span style={{ fontSize: 12, opacity: isActive ? 1 : 0.65 }}>{item.icon}</span>
-              {t(item.navKey)}
-            </Link>
+            <Fragment key={item.key}>
+              {item.divider && <span aria-hidden style={NAV_DIVIDER_STYLE} />}
+              <Link to={item.key} style={navItemStyle(isActive, item.muted)}>
+                <span style={{ fontSize: 12, opacity: isActive ? 1 : 0.65 }}>{item.icon}</span>
+                {t(item.navKey)}
+              </Link>
+            </Fragment>
           )
         })}
-        <span
-          aria-hidden
-          style={{
-            width: 1,
-            alignSelf: 'center',
-            height: 18,
-            margin: '0 6px',
-            background: 'var(--color-border-default)',
-            flexShrink: 0,
-          }}
-        />
-        {ADVANCED_NAV.map((item) => (
-          <Link
-            key={item.key}
-            to={item.key}
-            // 分组含义保留在这里，不再单独占一个下拉入口
-            title={t('nav.advanced')}
-            style={navItemStyle(active === item.key, true)}
-          >
-            <span style={{ fontSize: 12, opacity: active === item.key ? 1 : 0.6 }}>{item.icon}</span>
-            {t(item.navKey)}
-          </Link>
-        ))}
       </nav>
 
       {/* 更新入口：有新版本时图标高亮并带红点 */}

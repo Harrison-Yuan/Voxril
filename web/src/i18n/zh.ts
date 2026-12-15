@@ -13,7 +13,6 @@ const zh = {
   'nav.live': 'AI 直播唱歌',
   'nav.models': '模型管理',
   'nav.settings': '设置',
-  'nav.advanced': '高级模式',
 
   // ── Common ──
   'common.start': '开始',

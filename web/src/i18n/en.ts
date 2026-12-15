@@ -11,7 +11,6 @@ const en = {
   'nav.live': 'AI Live Singing',
   'nav.models': 'Models',
   'nav.settings': 'Settings',
-  'nav.advanced': 'Advanced',
 
   'common.start': 'Start',
   'common.cancel': 'Cancel',
