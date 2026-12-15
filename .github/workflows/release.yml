@@ -310,6 +310,10 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+      # R2 必须有 region 才会走自定义 endpoint；不设的话 aws cli 拿默认区域去连
+      # 真实 AWS，报 "Could not connect to the endpoint URL"，看不出是配置漏了
+      AWS_DEFAULT_REGION: auto
+      AWS_REGION: auto
     steps:
       - name: Download release assets
         env:
@@ -327,19 +331,26 @@ jobs:
       - name: Upload to R2
         run: |
           set -euo pipefail
-          : "${BUCKET:?未配置 vars.R2_BUCKET}" "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          # 缺哪个就在日志里点名哪个：只 ${VAR:?} 的提示，不会回显密钥内容
+          : "${BUCKET:?未配置 vars.R2_BUCKET}" \
+            "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}" \
+            "${AWS_ACCESS_KEY_ID:?未配置 secrets.R2_ACCESS_KEY_ID}" \
+            "${AWS_SECRET_ACCESS_KEY:?未配置 secrets.R2_SECRET_ACCESS_KEY}" \
+            "${AWS_ENDPOINT_URL:?未配置 secrets.R2_ENDPOINT}"
+          aws --version
           for f in dl/*; do
             # 不加 --acl：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
             aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
           done
 
-      # 匿名回读：兜住"传上去了但桶/域没开公开读"——那种故障只有用户下载时才暴露
+      # 匿名回读：兜住"传上去了但桶/域没开公开读"——那种故障只有用户下载时才暴露。
+      # 只用 HEAD 取状态码：整包下载 dmg 既慢又会被 --max-time 掐断，变成假失败
       - name: Anonymous read-back check
         run: |
           set -euo pipefail
           for f in dl/*; do
             url="${PUBLIC_BASE}/voxril/$(basename "$f")"
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url")
+            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$url")
             [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
             echo "OK $url"
           done

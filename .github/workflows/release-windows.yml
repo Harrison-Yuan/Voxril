@@ -264,6 +264,9 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+      # 与 release.yml 同理：不设 region，aws cli 不会走 R2 的自定义 endpoint
+      AWS_DEFAULT_REGION: auto
+      AWS_REGION: auto
     steps:
       - name: Download release assets
         env:
@@ -280,17 +283,25 @@ jobs:
       - name: Upload to R2
         run: |
           set -euo pipefail
-          : "${BUCKET:?未配置 vars.R2_BUCKET}" "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          # 缺哪个就在日志里点名哪个（${VAR:?} 只输出提示，不回显密钥）
+          : "${BUCKET:?未配置 vars.R2_BUCKET}"
+          : "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          : "${AWS_ACCESS_KEY_ID:?未配置 secrets.R2_ACCESS_KEY_ID}"
+          : "${AWS_SECRET_ACCESS_KEY:?未配置 secrets.R2_SECRET_ACCESS_KEY}"
+          : "${AWS_ENDPOINT_URL:?未配置 secrets.R2_ENDPOINT}"
+          aws --version
           for f in dl/*; do
+            # 不加 --acl：R2 不支持对象级 ACL，公开读在桶与自定义域上设置
             aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
           done
 
+      # 只用 HEAD 回读：整包下载 setup.exe 既慢又会被 --max-time 掐断，变成假失败
       - name: Anonymous read-back check
         run: |
           set -euo pipefail
           for f in dl/*; do
             url="${PUBLIC_BASE}/voxril/$(basename "$f")"
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url")
+            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$url")
             [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
             echo "OK $url"
           done
