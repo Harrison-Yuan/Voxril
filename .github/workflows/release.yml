@@ -290,8 +290,10 @@ jobs:
 
   # ── R2 镜像：把 release 产物同步到 https://dl.cosvast.cn/voxril/ ──
   # 官网下载以 R2 直链为主（国内可达性好），GitHub Releases 兜底。
-  # 目录是"扁平单通道"（参考 novelai 的发布布局）：安装包名自带版本号，
-  # latest-*.json 每发覆盖——按 tag 分目录会让老链接永远停在旧版。
+  # 布局是「版本目录 + 根指针」：所有产物进 voxril/<tag>/（不可变，重打或补历史 tag
+  # 都只影响自己），根目录只留 latest-darwin-aarch64.json 这一个「最新」指针，
+  # 且只有本次确实是最新发布时才覆盖。名字里没有版本号的产物（更新包、SHA256SUMS）
+  # 全塞进扁平目录的话，补一次老 tag 就会把当前版本降级。
   #
   # 启用前提（仓库 Settings → Secrets and variables → Actions）：
   #   vars:    R2_SYNC=on · R2_BUCKET=<桶名> · R2_PUBLIC_BASE=https://dl.cosvast.cn
@@ -314,13 +316,12 @@ jobs:
       # 真实 AWS，报 "Could not connect to the endpoint URL"，看不出是配置漏了
       AWS_DEFAULT_REGION: auto
       AWS_REGION: auto
+      # 本 job 没有 checkout，工作目录不是 git 仓库；gh 不读 GITHUB_REPOSITORY，
+      # 不给 GH_REPO / --repo 就报「could not determine repository」
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 本 job 没有 checkout，工作目录不是 git 仓库；gh 不读 GITHUB_REPOSITORY，
-          # 不给 GH_REPO / --repo 就报「could not determine repository」
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p dl
@@ -357,19 +358,35 @@ jobs:
             *) bad "缺 https:// 前缀（不要填 <account-id> 占位符本身）" ;;
           esac
           aws --version
+          DEST="s3://${BUCKET}/voxril/${TAG}"
           for f in dl/*; do
             # 不加 --acl：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
-            aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
+            aws s3 cp "$f" "${DEST}/$(basename "$f")" --no-progress --only-show-errors
           done
+
+          # 根指针：只有本次同步的确实是 GitHub 上最新的正式版时才覆盖，
+          # 否则补一个历史 tag 就会把「最新」倒退回旧版本
+          POINTER=latest-darwin-aarch64.json
+          if [ -f "dl/${POINTER}" ] \
+            && [ "$(gh release view --repo "$GH_REPO" -q .tagName 2>/dev/null || true)" = "$TAG" ]; then
+            aws s3 cp "dl/${POINTER}" "s3://${BUCKET}/voxril/${POINTER}" --no-progress --only-show-errors
+            echo "POINTER_UPDATED=1" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=r2::$TAG 不是最新发布（或缺少 ${POINTER}），根指针保持不动"
+          fi
 
       # 匿名回读：兜住"传上去了但桶/域没开公开读"——那种故障只有用户下载时才暴露。
       # 只用 HEAD 取状态码：整包下载 dmg 既慢又会被 --max-time 掐断，变成假失败
       - name: Anonymous read-back check
         run: |
           set -euo pipefail
-          for f in dl/*; do
-            url="${PUBLIC_BASE}/voxril/$(basename "$f")"
-            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$url")
-            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
-            echo "OK $url"
+          urls=()
+          for f in dl/*; do urls+=("${PUBLIC_BASE}/voxril/${TAG}/$(basename "$f")"); done
+          if [ "${POINTER_UPDATED:-0}" = "1" ]; then
+            urls+=("${PUBLIC_BASE}/voxril/latest-darwin-aarch64.json")
+          fi
+          for u in "${urls[@]}"; do
+            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$u")
+            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $u (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
+            echo "OK $u"
           done

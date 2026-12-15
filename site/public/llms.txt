@@ -35,7 +35,7 @@ song -> vocal separation -> vocals -> HuBERT features + F0 -> RVC v2 -> merge ->
 ## Download
 
 - Latest installers: https://github.com/Harrison-Yuan/Voxril/releases/latest
-- Fast mirror (Cloudflare R2, reachable from mainland China): https://dl.cosvast.cn/voxril/
+- Fast mirror (Cloudflare R2, reachable from mainland China): https://dl.cosvast.cn/voxril/<tag>/
 - macOS: Voxril_<version>_aarch64.dmg (unsigned; see quarantine note below)
 - Windows: Voxril_<version>_x64-setup.exe
 - macOS unsigned build: run `xattr -dr com.apple.quarantine /Applications/Voxril.app` once

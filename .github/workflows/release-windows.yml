@@ -250,7 +250,7 @@ jobs:
 
   # ── R2 镜像：与 release.yml 的 r2-sync 同构，只同步本平台产物 ──
   # 启用前提与开关见 release.yml 注释（vars.R2_SYNC=on + R2_* secrets/vars）。
-  # 两个 job 写同一个扁平目录但文件名互不重叠，并行安全。
+  # 两个 job 写同一个 voxril/<tag>/ 版本目录，文件名互不重叠，并行安全。
   r2-sync:
     name: R2 mirror (Windows)
     needs: windows
@@ -267,12 +267,11 @@ jobs:
       # 与 release.yml 同理：不设 region，aws cli 不会走 R2 的自定义 endpoint
       AWS_DEFAULT_REGION: auto
       AWS_REGION: auto
+      # 没有 checkout，工作目录不是 git 仓库，必须显式告诉 gh 仓库在哪
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 没有 checkout，工作目录不是 git 仓库，必须显式告诉 gh 仓库在哪
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p dl
@@ -309,18 +308,34 @@ jobs:
             *) bad "缺 https:// 前缀（不要填 <account-id> 占位符本身）" ;;
           esac
           aws --version
+          DEST="s3://${BUCKET}/voxril/${TAG}"
           for f in dl/*; do
             # 不加 --acl：R2 不支持对象级 ACL，公开读在桶与自定义域上设置
-            aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
+            aws s3 cp "$f" "${DEST}/$(basename "$f")" --no-progress --only-show-errors
           done
+
+          # 根指针：只有本次同步的确实是 GitHub 上最新的正式版时才覆盖，
+          # 否则补一个历史 tag 就会把「最新」倒退回旧版本
+          POINTER=latest-windows-x86_64.json
+          if [ -f "dl/${POINTER}" ] \
+            && [ "$(gh release view --repo "$GH_REPO" -q .tagName 2>/dev/null || true)" = "$TAG" ]; then
+            aws s3 cp "dl/${POINTER}" "s3://${BUCKET}/voxril/${POINTER}" --no-progress --only-show-errors
+            echo "POINTER_UPDATED=1" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=r2::$TAG 不是最新发布（或缺少 ${POINTER}），根指针保持不动"
+          fi
 
       # 只用 HEAD 回读：整包下载 setup.exe 既慢又会被 --max-time 掐断，变成假失败
       - name: Anonymous read-back check
         run: |
           set -euo pipefail
-          for f in dl/*; do
-            url="${PUBLIC_BASE}/voxril/$(basename "$f")"
-            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$url")
-            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
-            echo "OK $url"
+          urls=()
+          for f in dl/*; do urls+=("${PUBLIC_BASE}/voxril/${TAG}/$(basename "$f")"); done
+          if [ "${POINTER_UPDATED:-0}" = "1" ]; then
+            urls+=("${PUBLIC_BASE}/voxril/latest-windows-x86_64.json")
+          fi
+          for u in "${urls[@]}"; do
+            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$u")
+            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $u (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
+            echo "OK $u"
           done

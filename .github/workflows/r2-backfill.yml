@@ -29,6 +29,7 @@ jobs:
       BUCKET: ${{ vars.R2_BUCKET }}
       PUBLIC_BASE: ${{ vars.R2_PUBLIC_BASE }}
       GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
@@ -38,8 +39,6 @@ jobs:
       # 不 checkout：工作目录不是 git 仓库，gh 靠 GH_REPO 定位；
       # 整个 release 一起拉（两个平台的安装包都在里面），省掉按平台重复维护 pattern
       - name: Download release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p dl
@@ -70,17 +69,38 @@ jobs:
             *) bad "缺 https:// 前缀（不要填 <account-id> 占位符本身）" ;;
           esac
           aws --version
+          # 产物一律进 voxril/<tag>/：目录名就是 tag（v0.4.16 这种形式），不可变，
+          # 补任何历史版本都不会污染当前发布
+          DEST="s3://${BUCKET}/voxril/${TAG}"
           for f in dl/*; do
             # 不加 --acl：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
-            aws s3 cp "$f" "s3://${BUCKET}/voxril/$(basename "$f")" --no-progress --only-show-errors
+            aws s3 cp "$f" "${DEST}/$(basename "$f")" --no-progress --only-show-errors
           done
+
+          # 根目录只放「最新」指针；仅当本次 tag 确实是 GitHub 上最新的正式版时才覆盖
+          if [ "$(gh release view --repo "$GH_REPO" -q .tagName 2>/dev/null || true)" = "$TAG" ]; then
+            for p in latest-darwin-aarch64.json latest-windows-x86_64.json; do
+              if [ -f "dl/${p}" ]; then
+                aws s3 cp "dl/${p}" "s3://${BUCKET}/voxril/${p}" --no-progress --only-show-errors
+                echo "POINTER_UPDATED=1" >> "$GITHUB_ENV"
+              fi
+            done
+          else
+            echo "::notice title=r2::$TAG 不是最新发布，根指针（latest-*.json）保持不动"
+          fi
 
       - name: Anonymous read-back check
         run: |
           set -euo pipefail
-          for f in dl/*; do
-            url="${PUBLIC_BASE}/voxril/$(basename "$f")"
-            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$url")
-            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $url (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
-            echo "OK $url"
+          urls=()
+          for f in dl/*; do urls+=("${PUBLIC_BASE}/voxril/${TAG}/$(basename "$f")"); done
+          if [ "${POINTER_UPDATED:-0}" = "1" ]; then
+            for p in latest-darwin-aarch64.json latest-windows-x86_64.json; do
+              if [ -f "dl/${p}" ]; then urls+=("${PUBLIC_BASE}/voxril/${p}"); fi
+            done
+          fi
+          for u in "${urls[@]}"; do
+            code=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 60 "$u")
+            [ "$code" = "200" ] || { echo "::error title=r2::回读失败 $u (HTTP $code)：检查桶与自定义域的公开读设置"; exit 1; }
+            echo "OK $u"
           done

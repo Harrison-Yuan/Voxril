@@ -71,9 +71,14 @@
 | `secrets.R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 API Token |
 | `secrets.R2_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com`，**不是自定义域** |
 
-- **扁平单通道**：文件名自带版本号，`latest-*.json` 每发覆盖。按 tag 分目录会让
-  「最新」链接永远停在旧版，两个平台写同一目录但文件名互不重叠，并行安全
+- **版本目录 + 根指针**：产物进 `<R2_PUBLIC_BASE>/voxril/<tag>/<原文件名>`，目录不可变，
+  重打或补历史 tag 都只影响自己；根目录只保留 `latest-darwin-aarch64.json` /
+  `latest-windows-x86_64.json` 两个「最新」指针，且仅当本次 tag 确实是 GitHub 上最新的
+  正式版时才覆盖。名字里没有版本号的产物（`Voxril.app.tar.gz`、`SHA256SUMS-*.txt`）
+  若全塞进扁平目录，补一次老 tag 就把当前版本降级了
 - **不加 `--acl`**：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
+- **手动补镜像**：Actions → **R2 backfill** → 填 tag。它把该 release 的全部产物重新同步
+  一遍而不重新构建，用于首次启用、或某次 `r2-sync` 因故没跑成时补救
 - **region 固定 `auto`**：不给 region 时 aws cli 不会走自定义 endpoint，
   而是拿默认区域去连真实 AWS，报一句 `Could not connect to the endpoint URL`
 - job 末尾用 `curl -sI` 匿名回读每个对象，兜住「传上去了但公开读没开」——
@@ -83,7 +88,7 @@
 
 ```bash
 gh release download <tag> -p "latest-*.json" -D /tmp/chk && cat /tmp/chk/latest-*.json
-curl -sI https://dl.cosvast.cn/voxril/Voxril_<version>_aarch64.dmg | head -1   # 镜像同步过应 200
+curl -sI https://dl.cosvast.cn/voxril/<tag>/Voxril_<version>_aarch64.dmg | head -1   # 镜像同步过应 200
 ```
 
 清单里的 `version` 必须等于 tag、`platforms` 只含本平台、`url` 指向本 Release 的资产。

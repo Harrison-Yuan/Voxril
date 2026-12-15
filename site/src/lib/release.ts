@@ -2,9 +2,9 @@
  * 安装包分发：以 Cloudflare R2 镜像为主下载源，GitHub Releases 兜底。
  *
  * CI 的 r2-sync job（见 .github/workflows/release*.yml）把 release 产物按同名原样
- * 传到 https://dl.cosvast.cn/voxril/，所以只要拿到版本号就能拼出直链，不需要在浏览器
- * 里列目录。版本号优先取自 GitHub API（自带 CORS、带文件大小）；API 限流或不可达时，
- * 退回读 R2 上每发覆盖的 latest-*.json 更新清单。两条路都失败就交还给界面层的
+ * 传到 https://dl.cosvast.cn/voxril/<tag>/，所以只要拿到版本号就能拼出直链，不需要在
+ * 浏览器里列目录。版本号优先取自 GitHub API（自带 CORS、带文件大小）；API 限流或不可达
+ * 时，退回读 R2 根目录的 latest-*.json「最新」指针。两条路都失败就交还给界面层的
  * 「前往 Releases」链接，不给用户一个点下去 404 的死按钮。
  */
 
@@ -55,8 +55,8 @@ interface UpdaterManifest {
   version?: string
 }
 
-/** R2 目录是扁平单通道：文件名自带版本号，latest-*.json 每发覆盖 */
-const r2Url = (name: string) => `${R2_BASE}/${encodeURIComponent(name)}`
+/** R2 镜像按 tag 分目录（不可变版本档案）：https://dl.cosvast.cn/voxril/v0.4.16/<文件> */
+const r2Url = (tag: string, name: string) => `${R2_BASE}/${tag}/${encodeURIComponent(name)}`
 const githubUrl = (tag: string, name: string) =>
   `${RELEASES_URL}/download/${tag}/${encodeURIComponent(name)}`
 
@@ -118,7 +118,7 @@ async function fromGithub(): Promise<LatestRelease | null> {
     publishedAt: data?.published_at ?? '',
     assets: (data?.assets ?? []).map((a) => ({
       name: a.name,
-      url: r2Url(a.name),
+      url: r2Url(tag, a.name),
       fallbackUrl: a.browser_download_url,
       size: a.size,
     })),
@@ -141,7 +141,7 @@ async function fromR2(): Promise<LatestRelease | null> {
     publishedAt: '',
     assets: names.map((name) => ({
       name,
-      url: r2Url(name),
+      url: r2Url(tag, name),
       fallbackUrl: githubUrl(tag, name),
       size: 0,
     })),
