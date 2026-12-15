@@ -284,6 +284,21 @@ jobs:
             || echo "::notice title=r2::本平台没有更新包产物（未配置 TAURI_SIGNING_PRIVATE_KEY？）"
           ls -lh dl
 
+      # 与 release.yml 同理：把清单里的下载地址换成 R2 直链（签名与 URL 无关）
+      - name: Point updater manifests at R2
+        run: |
+          set -euo pipefail
+          : "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          for m in dl/latest-*.json; do
+            [ -e "$m" ] || continue
+            jq --arg dir "${PUBLIC_BASE}/voxril/${TAG}" '
+              .platforms |= with_entries(
+                .value.url = ($dir + "/" + (.value.url | split("/") | last)))
+            ' "$m" > "$m.new"
+            mv "$m.new" "$m"
+            jq -r '.platforms | to_entries[] | "\(.key) -> \(.value.url)"' "$m"
+          done
+
       - name: Upload to R2
         run: |
           set -euo pipefail
@@ -317,12 +332,12 @@ jobs:
           # 根指针：只有本次同步的确实是 GitHub 上最新的正式版时才覆盖，
           # 否则补一个历史 tag 就会把「最新」倒退回旧版本
           POINTER=latest-windows-x86_64.json
-          if [ -f "dl/${POINTER}" ] \
-            && [ "$(gh release view --repo "$GH_REPO" -q .tagName 2>/dev/null || true)" = "$TAG" ]; then
+          LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>&1 || true)
+          if [ -f "dl/${POINTER}" ] && [ "$LATEST" = "$TAG" ]; then
             aws s3 cp "dl/${POINTER}" "s3://${BUCKET}/voxril/${POINTER}" --no-progress --only-show-errors
             echo "POINTER_UPDATED=1" >> "$GITHUB_ENV"
           else
-            echo "::notice title=r2::$TAG 不是最新发布（或缺少 ${POINTER}），根指针保持不动"
+            echo "::notice title=r2::根指针未覆盖：GitHub 最新发布=[$LATEST]，本次 tag=[$TAG]，清单存在=$([ -f "dl/${POINTER}" ] && echo yes || echo no)"
           fi
 
       # 只用 HEAD 回读：整包下载 setup.exe 既慢又会被 --max-time 掐断，变成假失败

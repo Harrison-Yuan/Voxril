@@ -46,6 +46,21 @@ jobs:
           ls -lh dl
           [ -n "$(ls -A dl)" ] || { echo "::error title=r2::tag $TAG 没有可同步的产物"; exit 1; }
 
+      # 与 release*.yml 同理：清单里的下载地址换成 R2 直链（签名与 URL 无关）
+      - name: Point updater manifests at R2
+        run: |
+          set -euo pipefail
+          : "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          for m in dl/latest-*.json; do
+            [ -e "$m" ] || continue
+            jq --arg dir "${PUBLIC_BASE}/voxril/${TAG}" '
+              .platforms |= with_entries(
+                .value.url = ($dir + "/" + (.value.url | split("/") | last)))
+            ' "$m" > "$m.new"
+            mv "$m.new" "$m"
+            jq -r '.platforms | to_entries[] | "\(.key) -> \(.value.url)"' "$m"
+          done
+
       - name: Upload to R2
         run: |
           set -euo pipefail
@@ -78,7 +93,8 @@ jobs:
           done
 
           # 根目录只放「最新」指针；仅当本次 tag 确实是 GitHub 上最新的正式版时才覆盖
-          if [ "$(gh release view --repo "$GH_REPO" -q .tagName 2>/dev/null || true)" = "$TAG" ]; then
+          LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>&1 || true)
+          if [ "$LATEST" = "$TAG" ]; then
             for p in latest-darwin-aarch64.json latest-windows-x86_64.json; do
               if [ -f "dl/${p}" ]; then
                 aws s3 cp "dl/${p}" "s3://${BUCKET}/voxril/${p}" --no-progress --only-show-errors
@@ -86,7 +102,7 @@ jobs:
               fi
             done
           else
-            echo "::notice title=r2::$TAG 不是最新发布，根指针（latest-*.json）保持不动"
+            echo "::notice title=r2::根指针未覆盖：GitHub 最新发布=[$LATEST]，本次 tag=[$TAG]"
           fi
 
       - name: Anonymous read-back check

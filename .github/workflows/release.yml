@@ -334,6 +334,23 @@ jobs:
             || echo "::notice title=r2::本平台没有更新包产物（未配置 TAURI_SIGNING_PRIVATE_KEY？）"
           ls -lh dl
 
+      # 清单里的下载地址换成 R2 直链：客户端 endpoints 已经是 R2 优先、GitHub 兜底，
+      # 若清单仍指向 GitHub，自动更新下的还是安装包本身，等于白改。
+      # 签名只覆盖安装包字节，与 URL 无关，重写不会破坏校验
+      - name: Point updater manifests at R2
+        run: |
+          set -euo pipefail
+          : "${PUBLIC_BASE:?未配置 vars.R2_PUBLIC_BASE}"
+          for m in dl/latest-*.json; do
+            [ -e "$m" ] || continue
+            jq --arg dir "${PUBLIC_BASE}/voxril/${TAG}" '
+              .platforms |= with_entries(
+                .value.url = ($dir + "/" + (.value.url | split("/") | last)))
+            ' "$m" > "$m.new"
+            mv "$m.new" "$m"
+            jq -r '.platforms | to_entries[] | "\(.key) -> \(.value.url)"' "$m"
+          done
+
       - name: Upload to R2
         run: |
           set -euo pipefail
@@ -365,14 +382,16 @@ jobs:
           done
 
           # 根指针：只有本次同步的确实是 GitHub 上最新的正式版时才覆盖，
-          # 否则补一个历史 tag 就会把「最新」倒退回旧版本
+          # 否则补一个历史 tag 就会把「最新」倒退回旧版本。
+          # 用 REST 而不是 gh release view：显式取 /releases/latest，
+          # 判定结果原样打进日志，不再出现「指针没写但看不出为什么」
           POINTER=latest-darwin-aarch64.json
-          if [ -f "dl/${POINTER}" ] \
-            && [ "$(gh release view --repo "$GH_REPO" -q .tagName 2>/dev/null || true)" = "$TAG" ]; then
+          LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>&1 || true)
+          if [ -f "dl/${POINTER}" ] && [ "$LATEST" = "$TAG" ]; then
             aws s3 cp "dl/${POINTER}" "s3://${BUCKET}/voxril/${POINTER}" --no-progress --only-show-errors
             echo "POINTER_UPDATED=1" >> "$GITHUB_ENV"
           else
-            echo "::notice title=r2::$TAG 不是最新发布（或缺少 ${POINTER}），根指针保持不动"
+            echo "::notice title=r2::根指针未覆盖：GitHub 最新发布=[$LATEST]，本次 tag=[$TAG]，清单存在=$([ -f "dl/${POINTER}" ] && echo yes || echo no)"
           fi
 
       # 匿名回读：兜住"传上去了但桶/域没开公开读"——那种故障只有用户下载时才暴露。

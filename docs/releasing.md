@@ -77,6 +77,12 @@
   正式版时才覆盖。名字里没有版本号的产物（`Voxril.app.tar.gz`、`SHA256SUMS-*.txt`）
   若全塞进扁平目录，补一次老 tag 就把当前版本降级了
 - **不加 `--acl`**：R2 不支持对象级 ACL，公开读是在桶与自定义域上设置的
+- **应用内更新同样以 R2 为主**：`tauri.conf.json` 的 `plugins.updater.endpoints`
+  第一位是 `<R2_PUBLIC_BASE>/voxril/latest-{{target}}.json`，GitHub 那条排在后面兜底；
+  Tauri 按顺序试，前面的取不到就退到下一个。上传前 `r2-sync` 会用 jq 把清单里的
+  `platforms.*.url` 重写成 `voxril/<tag>/…` 直链（签名只覆盖安装包字节，改 URL 不影响校验）。
+  所以**根指针必须写成功**，否则自动更新退回走 GitHub；而已经装在用户机器上的
+  ≤0.4.16 二进制里只有 GitHub endpoint，不受这次改动影响
 - **手动补镜像**：Actions → **R2 backfill** → 填 tag。它把该 release 的全部产物重新同步
   一遍而不重新构建，用于首次启用、或某次 `r2-sync` 因故没跑成时补救
 - **region 固定 `auto`**：不给 region 时 aws cli 不会走自定义 endpoint，
