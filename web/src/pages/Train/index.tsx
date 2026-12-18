@@ -441,6 +441,13 @@ export default function TrainV2Page() {
     const eventId = `progress-stream-${storeKey}-${Date.now()}`
 
     try {
+      /**
+       * 后端在同一轮里会连着发两条 status=done（周期那条 + 终止那条），而事件一旦进了
+       * webview 队列，此刻再 unlisten 也拦不住第二条。没有这道闩 onTrainDone 会跑两遍，
+       * 自动建索引跟着跑两遍：第一遍建完就把 3_feature768 移进回收站（finalize_index），
+       * 第二遍于是报「请先进行特征提取」——用户看到索引构建失败，其实索引早就建好了。
+       */
+      let doneHandled = false
       const unlisten = await listen(eventId, (event: any) => {
         const payload = event.payload
 
@@ -465,7 +472,8 @@ export default function TrainV2Page() {
             if (recordId) updateRecord(recordId, { completedEpoch: epoch })
           }
 
-          if (status === 'done') {
+          if (status === 'done' && !doneHandled) {
+            doneHandled = true
             closeAllStreams()
             onTrainDone(epoch, totalEpoch)
           }
@@ -766,7 +774,13 @@ export default function TrainV2Page() {
   }
 
   const runTrainIndex = async (skipGuard = false) => {
-    if (!skipGuard && workflowStatus.index === 'done') {
+    // 状态读 store 而不是渲染快照：同一轮里被连触发两次时快照还是旧值，挡不住重复构建
+    const liveIndex = trainStore.getWorkflowStatus(experimentKey, 0).index
+    if (liveIndex === 'running') {
+      message.info(t('train.index_already_running'))
+      return
+    }
+    if (!skipGuard && liveIndex === 'done') {
       message.info(t('train.index_already_done'))
       return
     }
