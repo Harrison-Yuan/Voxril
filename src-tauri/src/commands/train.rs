@@ -613,16 +613,13 @@ fn each_stage(manifest: &mut RunManifest) -> [&mut StageInfo; 5] {
     ]
 }
 
-/// 是否有 python 进程正在处理该工作位。探测失败时保守认为仍在运行。
+/// 是否有 python 进程正在处理该工作位。
+///
+/// 必须走平台无关的探测：Windows 上没有 `pgrep`，旧实现把「命令执行失败」当成
+/// 「进程还活着」，于是被杀/崩掉的阶段永远停在 running，界面一直转圈、下一步
+/// 也点不动。这里与调度器、训练监视器共用同一个 `is_process_running`。
 fn python_alive_for(work_dir: &Path) -> bool {
-    let pattern = work_dir.to_string_lossy().to_string();
-    match std::process::Command::new("pgrep")
-        .args(["-f", &pattern])
-        .output()
-    {
-        Ok(out) => out.status.success() && !out.stdout.is_empty(),
-        Err(_) => true,
-    }
+    crate::process_killer::is_process_running(&work_dir.to_string_lossy())
 }
 
 /// 阶段标记为运行中、但对应进程已经退出（应用重启、进程被杀）时降级为失败，
