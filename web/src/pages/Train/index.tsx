@@ -1146,6 +1146,8 @@ export default function TrainV2Page() {
         onConfigChange={handleConfigChange}
         onRun={runTrain}
         onStop={stopTrain}
+        onExtractAudio={runExtractAudio}
+        extractingAudio={currentExtracting === 'audio'}
         onBuildIndex={() => runTrainIndex(true)}
         onClearTraining={() => {
           if (!runExpDir) {

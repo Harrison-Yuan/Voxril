@@ -1,4 +1,4 @@
-import { Card, Slider, Switch, Button, Space, Typography, Row, Col, Alert, Divider, Collapse, Progress } from 'antd'
+import { Card, Slider, Switch, Button, Space, Typography, Row, Col, Alert, Divider, Collapse, Progress, Tooltip } from 'antd'
 import { DeleteOutlined, ThunderboltOutlined, ApartmentOutlined, DownloadOutlined } from '@ant-design/icons'
 import type { WorkflowStage } from '@/store/trainStore'
 import type { ExperimentConfig } from '../hooks/useExperimentConfig'
@@ -30,6 +30,9 @@ interface TrainModelStepProps {
   onConfigChange: (values: Partial<ExperimentConfig>) => void
   onRun: () => void
   onStop: () => void
+  /** 特征被回收后唯一的出路：重跑音频特征提取，跑完训练按钮自然解锁 */
+  onExtractAudio: () => void
+  extractingAudio: boolean
   onBuildIndex: () => void
   onClearTraining: () => void
 }
@@ -50,10 +53,18 @@ export const TrainModelStep = ({
   onConfigChange,
   onRun,
   onStop,
+  onExtractAudio,
+  extractingAudio,
   onBuildIndex,
   onClearTraining,
 }: TrainModelStepProps) => {
   const { t } = useI18n()
+  /**
+   * 训练 + 建索引成功后，后端会把 3_feature768 移进回收站腾磁盘，特征阶段标成
+   * 「已回收」。这不是「还没做」，但续训确实读不到输入，所以训练按钮必须保持禁用——
+   * 前提是同时给出一句真话和一个能点的出口，否则用户只看到一个灰按钮。
+   */
+  const featuresReclaimed = featuresStatus === 'reclaimed'
 
   // Generator 约 70MB、Discriminator 约 136MB；只用于「还要下多少」的估算，不追求精确
   const estimateBytes = (id: string) => (id.includes('G') ? 74_000_000 : 143_000_000)
@@ -80,6 +91,12 @@ export const TrainModelStep = ({
     return t('train.build_index')
   }
 
+  const trainButton = (
+    <Button type="primary" onClick={onRun} loading={running} disabled={!canRun} icon={<ThunderboltOutlined />}>
+      {getButtonText()}
+    </Button>
+  )
+
   return (
     <Card
       title={
@@ -101,18 +118,48 @@ export const TrainModelStep = ({
               {t('common.stop')}
             </Button>
           )}
-          <Button type="primary" onClick={onRun} loading={running} disabled={!canRun} icon={<ThunderboltOutlined />}>
-            {getButtonText()}
-          </Button>
+          {featuresReclaimed ? (
+            <Tooltip title={t('trainStep.train_locked_reclaimed')}>
+              {/* disabled 的 button 不派发鼠标事件，hover 得落在外层节点上才看得到解释 */}
+              <span style={{ display: 'inline-block', cursor: 'not-allowed' }}>
+                {trainButton}
+              </span>
+            </Tooltip>
+          ) : (
+            trainButton
+          )}
         </Space>
       }
     >
-      <Alert
-        type={featuresStatus === 'done' ? 'success' : 'warning'}
-        showIcon
-        style={{ marginBottom: 16 }}
-        message={featuresStatus === 'done' ? t('trainStep.features_done_msg') : t('trainStep.step_required', { n: 3, stage: t('trainStep.feature_extract') })}
-      />
+      {featuresReclaimed ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t('trainStep.features_reclaimed_msg')}
+          description={
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              icon={<ThunderboltOutlined />}
+              onClick={onExtractAudio}
+              loading={extractingAudio}
+              disabled={running}
+              style={{ marginTop: 4 }}
+            >
+              {t('trainStep.re_extract_features')}
+            </Button>
+          }
+        />
+      ) : (
+        <Alert
+          type={featuresStatus === 'done' ? 'success' : 'warning'}
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={featuresStatus === 'done' ? t('trainStep.features_done_msg') : t('trainStep.step_required', { n: 3, stage: t('trainStep.feature_extract') })}
+        />
+      )}
 
       {missingPretrained.length > 0 && (
         <Alert
