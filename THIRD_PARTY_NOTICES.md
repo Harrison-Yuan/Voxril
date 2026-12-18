@@ -60,6 +60,26 @@ SOFTWARE.
 - 如果你要**镜像、打包或再分发**这些权重，请先向上游确认授权。
 - 用户自行训练或导入的 `.pth` / `.index` 由用户自行负责其来源与授权。
 
+### 随包附带的分离配置文件（不含任何权重）
+
+`audio-separator` 在 `load_model()` 里会自行联网拉两份小文件：模型清单
+`download_checks.json`（raw.githubusercontent.com）与 RoFormer 模型的配置 yaml
+（GitHub Release）。这两步绕开了本项目的下载器（没有镜像、没有加速前缀），
+GitHub 不可达的机器上就会出现「几百 MB 权重都下好了，点分离却报连接被拒」。
+因此下列文件随包分发在 `configs/uvr/`，加载前由 `tools/check_download_models.py`
+落到 `assets/uvr_models/`：
+
+| 文件 | 来源 | 许可证 |
+|---|---|---|
+| `download_checks.json` | <https://github.com/TRvlvr/application_data>（`filelists/`） | ⚠️ 该仓库未声明许可证；内容为模型名与下载地址清单，属事实性数据，不含模型本身 |
+| `model_bs_roformer_ep_317_sdr_12.9755.yaml` | <https://github.com/nomadkaraoke/python-audio-separator>（`model-configs` release） | MIT |
+| `mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956_config.yaml` | 同上 | MIT |
+
+- 两个 yaml 与上游 release 资产逐字节一致（已核对 SHA256），未作任何修改
+- 清单只用于把模型文件名解析成类型与配置名；Voxril 内置的 5 个分离模型都能从中解析出来
+- 升级 `audio-separator` 时应重新拉取 `download_checks.json`，否则新增模型可能解析失败
+- **模型权重仍然一律运行时下载，不随包分发**，本节只涉及上述三个文本文件
+
 ---
 
 ## 3. 随包分发的二进制

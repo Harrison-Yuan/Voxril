@@ -52,7 +52,11 @@ def _ensure_model(model_name):
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
     try:
-        from tools.check_download_models import UVR_MODELS_DEF, download_uvr_model
+        from tools.check_download_models import (
+            UVR_MODELS_DEF,
+            download_uvr_model,
+            ensure_uvr_aux_files,
+        )
     except Exception as exc:
         logger.warning("统一模型下载器不可用，跳过预检查: %s", exc)
         return
@@ -64,6 +68,16 @@ def _ensure_model(model_name):
             key = k
             min_mb = int(meta.get("min_mb", 0) or 0)
             break
+
+    # audio-separator 的 load_model 会自己去 GitHub 拉模型清单和该模型的配置 yaml，这两步
+    # 完全绕开了本项目的下载器（没有镜像、没有加速前缀）。GitHub 不可达的机器上，几百 MB
+    # 权重早下好了，照样一点「分离」就报连接被拒。先把随包附带的小文件落到模型目录，
+    # 让库里的 download_file_if_not_exists 一律命中本地。
+    try:
+        ensure_uvr_aux_files(key)
+    except Exception as exc:
+        logger.warning("分离附带配置就位失败，加载时可能退回联网下载: %s", exc)
+
     if key is None:
         # 非内置模型（用户自备），保持原行为
         return

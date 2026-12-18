@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 from contextlib import contextmanager
@@ -175,6 +176,67 @@ UVR_MODELS_DEF = {
 
 _probe_cache = {}
 _gh_probe_cache = {}
+
+
+# ── 分离时的「附带小文件」──
+#
+# audio-separator 的 load_model() 每次都会先做两件完全绕开本项目下载器的事：
+# 从 raw.githubusercontent.com 拉模型清单 download_checks.json，再按注册名从
+# GitHub Release 拉 RoFormer 的配置 yaml。这两步没有镜像、没有加速前缀，于是
+# GitHub 不可达的机器上，几百 MB 的权重明明下好了，一点「分离」就报
+# `HTTPSConnectionPool(host='github.com' ... WinError 10061)`。
+#
+# 三个文件合计 32KB，且与上游 release 资产逐字节一致（SHA256 已核对），
+# 所以随包附带在 configs/uvr/，加载前先落到模型目录。audio-separator 的
+# download_file_if_not_exists 见到本地已有就不会再联网。
+# 清单只增不减，随包版本对内置模型足够解析；升级 audio-separator 时应重新拉一份。
+UVR_BUNDLE_DIR = Path(__file__).resolve().parent.parent / "configs" / "uvr"
+UVR_SHARED_FILES = ["download_checks.json"]
+UVR_MODEL_CONFIGS = {
+    "bs_roformer": "model_bs_roformer_ep_317_sdr_12.9755.yaml",
+    "karaoke": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956_config.yaml",
+}
+# 没随包附带时的兜底下载源（例如以后新增的分离模型）
+UVR_AUX_SOURCES = {
+    "download_checks.json": {
+        "url": "https://raw.githubusercontent.com/TRvlvr/application_data/main/filelists/download_checks.json",
+        "mirror_path": None,
+    },
+    "model_bs_roformer_ep_317_sdr_12.9755.yaml": {
+        "url": f"{AS_MODEL_REPO}/model_bs_roformer_ep_317_sdr_12.9755.yaml",
+        "mirror_path": "models/Roformer/BandSplit/config_bs_roformer_ep_317_sdr_12.9755.yaml",
+    },
+    "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956_config.yaml": {
+        "url": f"{AS_MODEL_REPO}/mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956_config.yaml",
+        "mirror_path": "models/Roformer/MelBand/config_melband_roformer_karaoke_aufr33_viperx_sdr_10.1956.yaml",
+    },
+}
+
+
+def ensure_uvr_aux_files(model_key=None):
+    """把分离加载所需的小文件放进 uvr_models 目录：优先随包附带，缺失才联网。"""
+    names = list(UVR_SHARED_FILES)
+    if model_key in UVR_MODEL_CONFIGS:
+        names.append(UVR_MODEL_CONFIGS[model_key])
+    os.makedirs(UVR_MODEL_DIR, exist_ok=True)
+    for name in names:
+        dest = UVR_MODEL_DIR / name
+        if dest.exists() and dest.stat().st_size > 0:
+            continue
+        bundled = UVR_BUNDLE_DIR / name
+        if bundled.exists() and bundled.stat().st_size > 0:
+            shutil.copy2(bundled, dest)
+            print(f"[MODEL] 分离配置 {name} 已从随包文件就位", flush=True)
+            continue
+        info = UVR_AUX_SOURCES.get(name)
+        if not info:
+            print(f"[MODEL] 警告：{name} 既未随包也未登记下载源，分离可能失败", flush=True)
+            continue
+        urls = []
+        if info.get("mirror_path"):
+            urls.extend(_hf_urls(UVR_MIRROR_REPO, info["mirror_path"]))
+        urls.extend(_gh_urls(info["url"]))
+        dl_file(urls, dest)
 
 
 def downloadable(model_id):
@@ -582,6 +644,7 @@ def download_uvr_model(model_key="bs_roformer"):
     uvr_path = UVR_MODEL_DIR / filename
     min_mb = model_def.get("min_mb", 0)
     os.makedirs(UVR_MODEL_DIR, exist_ok=True)
+    ensure_uvr_aux_files(model_key)
 
     urls = _uvr_urls(model_key)
     if urls:
@@ -598,6 +661,8 @@ def download_uvr_model(model_key="bs_roformer"):
 def check_uvr_model(model_key="bs_roformer"):
     _model_begin(model_key)
     try:
+        # 权重早已下好的机器同样缺这些小文件，所以检查阶段就补，不只在下载分支里做
+        ensure_uvr_aux_files(model_key)
         model_def = UVR_MODELS_DEF[model_key]
         filename = model_def["filename"]
         min_mb = model_def.get("min_mb", 0)
