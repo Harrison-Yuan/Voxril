@@ -5640,7 +5640,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voxril"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -5681,7 +5681,7 @@ dependencies = [
 
 [[package]]
 name = "voxril-core"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5702,7 +5702,7 @@ dependencies = [
 
 [[package]]
 name = "voxril-media"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "log",
