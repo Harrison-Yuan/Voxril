@@ -1,6 +1,6 @@
 [package]
 name = "voxril-core"
-version = "0.4.18"
+version = "0.4.19"
 description = "Voxril shared core: workspace layout, run manifests, database, python executor, platform layer"
 authors = ["RVC Team"]
 license = "Apache-2.0"
