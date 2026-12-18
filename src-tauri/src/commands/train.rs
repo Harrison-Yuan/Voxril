@@ -1,4 +1,4 @@
-use crate::cleanup::{move_to_trash, reclaim_work_dir};
+use crate::cleanup::{move_to_trash, reclaim_after_train};
 use crate::python::PythonExecutor;
 use crate::run_manifest::{
     self, AssetRef, DatasetInfo, RunManifest, StageInfo, StageStatus, TrainParams,
@@ -807,7 +807,7 @@ async fn finalize_training(
             stage.epoch = Some(epoch.max(0) as u32);
             stage.finished_at.get_or_insert(run_manifest::now_ts());
 
-            let freed = reclaim_work_dir(layout, run_id, work_dir, false);
+            let freed = reclaim_after_train(layout, run_id, work_dir);
             if freed > 0 {
                 manifest.reclaimable.bytes = manifest.reclaimable.bytes.saturating_add(freed);
                 manifest.reclaimable.reclaimed_at = Some(run_manifest::now_ts());

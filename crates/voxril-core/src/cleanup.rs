@@ -402,15 +402,9 @@ pub fn move_to_trash(layout: &WorkspaceLayout, group: &str, src: &Path) -> u64 {
     }
 }
 
-/// 批次工作位的一次性产物回收：R1（`1_16k_wavs`/`eval`/tfevents），
-/// `deep` 时追加 R2（`0_gt_wavs`/`2a_f0`/`2b-f0nsf`）与 G_/D_ 权重。
-/// 只移动文件，不写清单与数据库，由调用方负责记账。
-pub fn reclaim_work_dir(layout: &WorkspaceLayout, group: &str, work_dir: &Path, deep: bool) -> u64 {
-    let mut freed = 0;
-
-    for name in ["1_16k_wavs", "eval"] {
-        freed += move_to_trash(layout, group, &work_dir.join(name));
-    }
+/// 把 `eval/` 与 tensorboard 事件移入回收站 —— 这两样没有任何下游读者。
+fn move_observation_outputs(layout: &WorkspaceLayout, group: &str, work_dir: &Path) -> u64 {
+    let mut freed = move_to_trash(layout, group, &work_dir.join("eval"));
     if let Ok(entries) = std::fs::read_dir(work_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -419,6 +413,26 @@ pub fn reclaim_work_dir(layout: &WorkspaceLayout, group: &str, work_dir: &Path, 
             }
         }
     }
+    freed
+}
+
+/// 训练收尾时的回收：只带走 `eval/` 与 tensorboard 事件，**保留 `1_16k_wavs/`**。
+///
+/// `reclaim_work_dir(deep=false)` 会连 `1_16k_wavs` 一起收走，理由是「提取阶段后无人再读」
+/// —— 那句话是错的：`infer/modules/train/extract_feature_print.py:57` 读的正是它。
+/// 索引建成后 `3_feature768` 会被 `finalize_index` 回收，想继续训练就必须重跑特征提取，
+/// 把它的输入删掉等于把「继续训练」这条路一起删了，而代价只有每批 63MB。
+/// 一键清理（`reclaim_all_runs`）仍然连 `1_16k_wavs` 一起收，那是用户的显式选择。
+pub fn reclaim_after_train(layout: &WorkspaceLayout, group: &str, work_dir: &Path) -> u64 {
+    move_observation_outputs(layout, group, work_dir)
+}
+
+/// 批次工作位的一次性产物回收：R1（`1_16k_wavs`/`eval`/tfevents），
+/// `deep` 时追加 R2（`0_gt_wavs`/`2a_f0`/`2b-f0nsf`）与 G_/D_ 权重。
+/// 只移动文件，不写清单与数据库，由调用方负责记账。
+pub fn reclaim_work_dir(layout: &WorkspaceLayout, group: &str, work_dir: &Path, deep: bool) -> u64 {
+    let mut freed = move_to_trash(layout, group, &work_dir.join("1_16k_wavs"))
+        + move_observation_outputs(layout, group, work_dir);
     if !deep {
         return freed;
     }
