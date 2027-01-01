@@ -102,10 +102,18 @@ pub fn list_devices() -> Result<Vec<RecordingDevice>, String> {
 
 fn resolve_device(host: &cpal::Host, name: &str) -> Result<cpal::Device, String> {
     let trimmed = name.trim();
+    let default = host.default_input_device();
     if trimmed.is_empty() {
-        return host
-            .default_input_device()
-            .ok_or_else(|| "没有可用的麦克风".to_string());
+        return default.ok_or_else(|| "没有可用的麦克风".to_string());
+    }
+    // 选中的就是系统默认设备时，直接返回 default_input_device() 的句柄。
+    // 枚举接口（input_devices）给出的 Device 一律带 is_default=false，cpal 在 macOS 上
+    // 会因此额外注册断连监听器，而监听器闭包与 StreamInner 互相持有形成 Arc 环，
+    // Stream 再也释放不掉（详见 `start` 里停止处的注释）。默认设备这条最常走的路不该踩它。
+    if let Some(device) = default {
+        if device.name().ok().as_deref() == Some(trimmed) {
+            return Ok(device);
+        }
     }
     let devices = host.input_devices().map_err(|e| e.to_string())?;
     for device in devices {
@@ -176,10 +184,18 @@ pub fn take_stats(
     }
 }
 
+/// 采集回调 → 写盘线程的消息。除了音频块，还要显式送出一个「收尾」信号：
+/// 不能指望 `drop(stream)` 顺带把发送端关掉（macOS 上 cpal 有 Arc 环，回调闭包释放不掉），
+/// 否则写盘线程会一直等着下一块，停止录音就卡到超时。原因详见 `start` 的停止处。
+enum WriteMsg {
+    Samples(Vec<f32>),
+    Stop,
+}
+
 fn build_typed_stream<T, F>(
     device: &cpal::Device,
     config: &StreamConfig,
-    chunk_tx: Sender<Vec<f32>>,
+    chunk_tx: Sender<WriteMsg>,
     app: AppHandle,
     sample_rate: u32,
     convert: F,
@@ -220,7 +236,7 @@ where
                 frames_written += frames as u64;
 
                 // 写盘线程负责最终统计；这里失败一般意味着磁盘满
-                let _ = chunk_tx.send(mono);
+                let _ = chunk_tx.send(WriteMsg::Samples(mono));
 
                 if last_emit.elapsed() >= Duration::from_millis(50) {
                     last_emit = Instant::now();
@@ -251,7 +267,7 @@ fn build_stream(
     device: &cpal::Device,
     config: &StreamConfig,
     sample_format: SampleFormat,
-    chunk_tx: Sender<Vec<f32>>,
+    chunk_tx: Sender<WriteMsg>,
     app: AppHandle,
     sample_rate: u32,
 ) -> Result<Stream, String> {
@@ -279,6 +295,18 @@ fn build_stream(
     }
 }
 
+/// WAV 头里声明的音频时长为 0 吗。
+///
+/// 写盘线程没收尾时（强退、断电，或旧版「停止录音超时」），文件只有头和原始字节，
+/// 头部时长字段还是 0。这种半成品放不出声、也进不了训练，不该被算作一段录音。
+/// 解析不了的格式一律返回 false —— 别自作主张把无法识别的合法文件判成空。
+pub fn wav_is_empty(path: &Path) -> bool {
+    match hound::WavReader::open(path) {
+        Ok(reader) => reader.duration() == 0,
+        Err(_) => false,
+    }
+}
+
 /// 开始一次录音。返回时采集流已确认启动，错误会在这一步直接抛出。
 pub fn start(
     dir: &Path,
@@ -292,6 +320,22 @@ pub fn start(
     // 同名文件只可能来自上一次异常中断；覆盖它，别让用户卡在「已存在」上
     if path.exists() {
         let _ = fs::remove_file(&path);
+    }
+    // 上次留下的半成品：试录的 test-*.wav（3 秒环境噪声），以及写盘没收尾、时长字段
+    // 为 0 的残骸（旧版「停止录音超时」会留下这种）。都别让它们混进训练集
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let is_wav = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("wav"))
+                .unwrap_or(false);
+            if is_wav && (name.starts_with("test-") || wav_is_empty(&p)) {
+                let _ = fs::remove_file(&p);
+            }
+        }
     }
 
     let host = cpal::default_host();
@@ -308,10 +352,12 @@ pub fn start(
         buffer_size: cpal::BufferSize::Default,
     };
 
-    let (chunk_tx, chunk_rx): (Sender<Vec<f32>>, Receiver<Vec<f32>>) = mpsc::channel();
+    let (chunk_tx, chunk_rx): (Sender<WriteMsg>, Receiver<WriteMsg>) = mpsc::channel();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (result_tx, result_rx) = tokio::sync::oneshot::channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+    // 控制线程留一份发送端，用于显式通知写盘线程收尾（不能依赖回调闭包被释放）
+    let ctl_tx = chunk_tx.clone();
 
     let write_path = path.clone();
     let writer = std::thread::Builder::new()
@@ -330,7 +376,11 @@ pub fn start(
             let mut sum_sq = 0.0f64;
             let mut clipped: u64 = 0;
 
-            for chunk in chunk_rx {
+            for msg in chunk_rx {
+                let chunk = match msg {
+                    WriteMsg::Samples(chunk) => chunk,
+                    WriteMsg::Stop => break,
+                };
                 for sample in &chunk {
                     let abs = sample.abs();
                     if abs > peak {
@@ -369,41 +419,61 @@ pub fn start(
     std::thread::Builder::new()
         .name("voxril-recorder-stream".into())
         .spawn(move || {
-            let started = build_stream(
+            let stream = match build_stream(
                 &device,
                 &config,
                 sample_format,
                 chunk_tx,
                 control_app,
                 sample_rate,
-            )
-            .and_then(|stream| {
-                stream
-                    .play()
-                    .map_err(|e| format!("启动采集失败：{}", e))?;
-                let _ = ready_tx.send(Ok(()));
-                // 阻塞到命令侧要求停止；这期间 stream 必须留在这个线程
-                let _ = stop_rx.recv();
-                drop(stream);
-                Ok(())
-            });
+            ) {
+                Ok(stream) => stream,
+                Err(e) => {
+                    // 启动失败也要显式收尾写盘线程：ctl_tx 还握着发送端，通道不会自己关
+                    let _ = ready_tx.send(Err(e.clone()));
+                    let _ = ctl_tx.send(WriteMsg::Stop);
+                    let _ = writer.join();
+                    let _ = fs::remove_file(&cleanup_path);
+                    let _ = result_tx.send(Err(e));
+                    return;
+                }
+            };
 
-            // 无论启动成功还是失败，都要关闭写盘通道并回收写盘线程
+            if let Err(e) = stream.play() {
+                let message = format!("启动采集失败：{}", e);
+                let _ = ready_tx.send(Err(message.clone()));
+                let _ = ctl_tx.send(WriteMsg::Stop);
+                drop(stream);
+                let _ = writer.join();
+                let _ = fs::remove_file(&cleanup_path);
+                let _ = result_tx.send(Err(message));
+                return;
+            }
+            let _ = ready_tx.send(Ok(()));
+
+            // 阻塞到命令侧要求停止；这期间 stream 必须留在这个线程
+            let _ = stop_rx.recv();
+
+            // 先停采集、再显式通知写盘线程收尾。不能只 drop(stream)：
+            // cpal 0.15 的 macOS coreaudio 后端给「非默认设备」注册了断连监听器，监听器
+            // 闭包持有 Stream 的 Arc，与 StreamInner 互相引用成环，于是最后一个 Stream 句柄
+            // drop 后 AudioUnit 和回调闭包都不会释放 —— 回调持有的发送端也就永远不 drop，
+            // 写盘线程的 for msg in chunk_rx 等不到通道关闭，停止录音卡满 10 秒超时，
+            // 而且采集流还在跑，麦克风一直亮着、文件一直长。
+            let _ = stream.pause();
+            let _ = ctl_tx.send(WriteMsg::Stop);
+
             let write_result = writer
                 .join()
                 .map_err(|_| "录音写盘线程异常退出".to_string())
                 .and_then(|r| r);
+            drop(stream);
 
-            let outcome = match (started, write_result) {
-                (Err(e), _) => Err(e),
-                (_, Err(e)) => Err(e),
-                (Ok(()), Ok(stats)) => Ok(stats),
-            };
             // 失败时清理空文件；放到写盘线程结束之后，Windows 上才能删掉
-            if outcome.is_err() {
+            if write_result.is_err() {
                 let _ = fs::remove_file(&cleanup_path);
             }
-            let _ = result_tx.send(outcome);
+            let _ = result_tx.send(write_result);
         })
         .map_err(|e| format!("启动录音线程失败：{}", e))?;
 
@@ -454,6 +524,55 @@ mod tests {
         assert!((stats.clipping_ratio - 0.5).abs() < 1e-6);
         assert_eq!(stats.sample_rate, 48_000);
         assert!(stats.rms_dbfs > -10.0 && stats.rms_dbfs < 0.0);
+    }
+
+    #[test]
+    fn wav_is_empty_flags_unfinalized_header_only() {
+        let dir = std::env::temp_dir().join(format!("voxril-wav-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+
+        let good = dir.join("good.wav");
+        let mut writer = WavWriter::create(
+            &good,
+            WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: WavSampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for i in 0..100i16 {
+            writer.write_sample(i).unwrap();
+        }
+        writer.finalize().unwrap();
+        assert!(!wav_is_empty(&good));
+
+        // 没收尾的文件：头写好了，但 data 块长度还是 0
+        let partial = dir.join("partial.wav");
+        let mut header: Vec<u8> = Vec::new();
+        header.extend(b"RIFF");
+        header.extend(36u32.to_le_bytes());
+        header.extend(b"WAVEfmt ");
+        header.extend(16u32.to_le_bytes());
+        header.extend(1u16.to_le_bytes()); // PCM
+        header.extend(1u16.to_le_bytes()); // mono
+        header.extend(16_000u32.to_le_bytes());
+        header.extend(32_000u32.to_le_bytes());
+        header.extend(2u16.to_le_bytes());
+        header.extend(16u16.to_le_bytes());
+        header.extend(b"data");
+        header.extend(0u32.to_le_bytes());
+        header.extend([0u8; 512]); // 有字节但头里没记时长
+        fs::write(&partial, &header).unwrap();
+        assert!(wav_is_empty(&partial));
+
+        // 压根解析不了的文件不擅自判空
+        let other = dir.join("other.wav");
+        fs::write(&other, b"not a wav at all").unwrap();
+        assert!(!wav_is_empty(&other));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

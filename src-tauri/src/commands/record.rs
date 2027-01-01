@@ -198,6 +198,10 @@ pub async fn list_recordings(
             if !is_wav || name.starts_with("test-") {
                 continue;
             }
+            // 写盘没收尾的半成品（时长字段为 0）不能算一段录音，也别让它混进训练集
+            if recorder::wav_is_empty(&path) {
+                continue;
+            }
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
