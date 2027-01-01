@@ -44,8 +44,11 @@ song -> vocal separation -> vocals -> HuBERT features + F0 -> RVC v2 -> merge ->
 
 ## Docs
 
-- [README (English)](https://github.com/Harrison-Yuan/Voxril/blob/main/README.md): install, first cover, option-by-option reference, FAQ
+- [README (English)](https://github.com/Harrison-Yuan/Voxril/blob/main/README.md): product overview and docs index
 - [README (中文)](https://github.com/Harrison-Yuan/Voxril/blob/main/README.zh.md): 同上（中文）
+- [User guide](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/guide.md): first cover, advanced mode, stems, live singing, training, option reference, FAQ (中文: `docs/guide.zh.md`)
+- [Install & platform support](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/install.md): install, data folder, mirrors, hardware, known limitations, troubleshooting (中文: `docs/install.zh.md`)
+- [Development & architecture](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/development.md): architecture, workspace layout, dev setup, release, roadmap (中文: `docs/development.zh.md`)
 - [Releases](https://github.com/Harrison-Yuan/Voxril/releases): installers and release notes
 - [Usage boundaries & disclaimer](https://github.com/Harrison-Yuan/Voxril/blob/main/docs/disclaimer.md):
   third-party rights still required to publish covers, prohibited-misuse boundaries, AI-content
